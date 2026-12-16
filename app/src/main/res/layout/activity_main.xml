@@ -53,7 +53,15 @@
             style="@style/TvButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="资源库 / 设置" />
+            android:text="资源库" />
+
+        <Button
+            android:id="@+id/btnSettings"
+            style="@style/TvButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:text="设置" />
     </LinearLayout>
 
     <HorizontalScrollView
@@ -152,7 +160,7 @@
                 android:layout_marginTop="12dp"
                 android:gravity="center"
                 android:lineSpacingExtra="4dp"
-                android:text="按「资源库 / 设置」扫描网络资源库\n游戏只在启动时按需下载，缓存数量可在设置中修改"
+                android:text="按「资源库」扫描网络资源库\n游戏只在启动时按需下载，缓存数量可在「设置」中修改"
                 android:textColor="#9FB0D0"
                 android:textSize="17sp" />
         </LinearLayout>
@@ -162,7 +170,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="方向键 选择分类和游戏 · OK 启动 · 返回键 打开资源库 · 手柄即插即用"
+        android:text="方向键 选择分类和游戏 · OK 启动 · 菜单键 打开资源库 · 手柄即插即用"
         android:textColor="#66748F"
         android:textSize="13sp" />
 </LinearLayout>

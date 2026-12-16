@@ -1,5 +1,6 @@
 package com.retrotv.gamebox
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -80,11 +81,25 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     private var axisMask = 0
     private var lastMask = 0
 
+    // 加速 / FPS
+    @Volatile private var fastForward = false
+    @Volatile private var speedMultiplier = 2f
+    @Volatile private var showFps = false
+    private var speedCarry = 0f
+    private var lastSramFrame = 0
+    @Volatile private var audioTrack: AudioTrack? = null
+    private lateinit var fpsText: TextView
+    private var fpsFrames = 0
+    private var fpsSince = 0L
+
     private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         InputMapper.load(this)
+        fastForward = EmulatorSettings.fastForward(this)
+        speedMultiplier = EmulatorSettings.speed(this)
+        showFps = EmulatorSettings.showFps(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
@@ -113,6 +128,26 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             gravity = Gravity.CENTER
         }
         root.addView(statusText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        fpsText = TextView(this).apply {
+            text = ""
+            textSize = 16f
+            setTextColor(0xFFB2FF59.toInt())
+            setBackgroundColor(0x99000000.toInt())
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        root.addView(
+            fpsText,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = 24
+                rightMargin = 36
+            }
+        )
 
         setContentView(root)
         startCore(rom, system)
@@ -155,6 +190,8 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                     statusText.visibility = View.GONE
                     running = true
                     startAudio()
+                    applySpeedToAudio()
+                    applyFpsVisibility()
                 }
             } catch (t: Throwable) {
                 fail("加载异常：${t.message}")
@@ -182,6 +219,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         val bufSize = maxOf(minBuf * 4, 16384)
         val track = AudioTrack(AudioManager.STREAM_MUSIC, sr, ch, enc, bufSize, AudioTrack.MODE_STREAM)
         track.play()
+        audioTrack = track
         val buf = ShortArray(2048)
         audioThread = Thread {
             try {
@@ -193,6 +231,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                 }
             } catch (_: Throwable) {
             } finally {
+                if (audioTrack === track) audioTrack = null
                 try {
                     track.pause()
                     track.flush()
@@ -202,6 +241,43 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                 }
             }
         }.also { it.start() }
+    }
+
+    /**
+     * 加速时核心每画面推进多帧，产生的音频样本也会变多。
+     * 同步提高 AudioTrack 播放速率，避免音频堆积导致音画不同步（音调会升高，符合快进的常规表现）。
+     */
+    private fun applySpeedToAudio() {
+        val track = audioTrack ?: return
+        try {
+            val rate = (sampleRate * (if (fastForward) speedMultiplier else 1f)).toInt()
+                .coerceIn(8000, 192000)
+            track.setPlaybackRate(rate)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun applyFpsVisibility() {
+        fpsText.visibility = if (showFps && running && !paused) View.VISIBLE else View.GONE
+        if (fpsText.visibility == View.VISIBLE) {
+            fpsFrames = 0
+            fpsSince = android.os.SystemClock.elapsedRealtime()
+            fpsText.text = "— FPS"
+        }
+    }
+
+    /** 在 GL 线程统计每秒绘制帧数，主线程显示。 */
+    private fun updateFps() {
+        if (fpsText.visibility != View.VISIBLE) return
+        fpsFrames++
+        val now = android.os.SystemClock.elapsedRealtime()
+        val elapsed = now - fpsSince
+        if (elapsed >= 1000L) {
+            val fps = (fpsFrames * 1000L / elapsed).toInt()
+            runOnUiThread { fpsText.text = "$fps FPS" }
+            fpsFrames = 0
+            fpsSince = now
+        }
     }
 
     // ---------------- GL renderer ----------------
@@ -235,9 +311,19 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         if (h == 0L || !running || !glReady) return
 
         if (!paused) {
-            RetroCore.nativeRunFrame(h)
-            frameCount++
-            if (frameCount % 600 == 0) saveSram(h)
+            // 加速：每个显示帧推进多帧核心逻辑；小数倍率用累加器平滑处理。
+            val effectiveSpeed = if (fastForward) speedMultiplier else 1f
+            val total = effectiveSpeed + speedCarry
+            val frames = total.toInt()
+            speedCarry = total - frames
+            repeat(frames.coerceAtLeast(1)) {
+                RetroCore.nativeRunFrame(h)
+                frameCount++
+            }
+            if (frameCount - lastSramFrame >= 600) {
+                lastSramFrame = frameCount
+                saveSram(h)
+            }
         }
 
         val buf = frameBuf ?: return
@@ -289,6 +375,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(aPos)
         GLES20.glDisableVertexAttribArray(aUv)
+        updateFps()
     }
 
     private fun buildProgram(): Int {
@@ -379,27 +466,65 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         }
         menuShowing = true
         paused = true
-        val items = arrayOf("继续游戏", "保存即时存档", "读取即时存档", "删除即时存档", "保存 SRAM 存档", "退出游戏")
+        val items = arrayOf(
+            "继续游戏",
+            "${if (fastForward) "关闭" else "开启"}加速（当前 ${EmulatorSettings.formatSpeed(speedMultiplier)}）",
+            "加速倍率：${EmulatorSettings.formatSpeed(speedMultiplier)}（点击切换）",
+            "FPS 显示：${if (showFps) "开" else "关"}（点击切换）",
+            "设置（缓存 / 手柄 / 加速 / FPS）",
+            "保存即时存档",
+            "读取即时存档",
+            "删除即时存档",
+            "保存 SRAM 存档",
+            "退出游戏"
+        )
         AlertDialog.Builder(this, R.style.DarkDialog)
             .setTitle("$gameTitle — 暂停")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> Unit
-                    1 -> showSlotDialog("保存到哪个槽位") { saveState(it) }
-                    2 -> showSlotDialog("读取哪个槽位") { loadState(it) }
-                    3 -> showSlotDialog("删除哪个槽位") { deleteState(it) }
-                    4 -> {
+                    1 -> toggleFastForward()
+                    2 -> cycleSpeed()
+                    3 -> toggleFps()
+                    4 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    5 -> showSlotDialog("保存到哪个槽位") { saveState(it) }
+                    6 -> showSlotDialog("读取哪个槽位") { loadState(it) }
+                    7 -> showSlotDialog("删除哪个槽位") { deleteState(it) }
+                    8 -> {
                         saveSram(h)
                         toast("SRAM 已保存")
                     }
-                    5 -> finish()
+                    9 -> finish()
                 }
             }
             .setOnDismissListener {
                 paused = false
                 menuShowing = false
+                applyFpsVisibility()
             }
             .show()
+    }
+
+    private fun toggleFastForward() {
+        fastForward = !fastForward
+        EmulatorSettings.setFastForward(this, fastForward)
+        applySpeedToAudio()
+        toast("加速已${if (fastForward) "开启" else "关闭"}（${EmulatorSettings.formatSpeed(speedMultiplier)}）")
+    }
+
+    private fun cycleSpeed() {
+        speedMultiplier = EmulatorSettings.SPEEDS.firstOrNull { it > speedMultiplier + 0.001f }
+            ?: EmulatorSettings.SPEEDS.first()
+        EmulatorSettings.setSpeed(this, speedMultiplier)
+        applySpeedToAudio()
+        toast("加速倍率：${EmulatorSettings.formatSpeed(speedMultiplier)}")
+    }
+
+    private fun toggleFps() {
+        showFps = !showFps
+        EmulatorSettings.setShowFps(this, showFps)
+        applyFpsVisibility()
+        toast("FPS 显示已${if (showFps) "开启" else "关闭"}")
     }
 
     private fun stateFile(slot: Int): File = File(GameStore.statesDir(this), "${keyName}_s$slot.state")
@@ -488,12 +613,22 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
 
     override fun onResume() {
         super.onResume()
+        // 从游戏内进入设置页返回后，立即应用最新配置
+        fastForward = EmulatorSettings.fastForward(this)
+        speedMultiplier = EmulatorSettings.speed(this)
+        showFps = EmulatorSettings.showFps(this)
+        InputMapper.load(this)
         glView.onResume()
         paused = false
+        applySpeedToAudio()
+        applyFpsVisibility()
     }
 
     override fun onPause() {
         paused = true
+        pressedKeys.clear()
+        updateMask()
+        applyFpsVisibility()
         glView.onPause()
         val h = core
         if (h != 0L) saveSram(h)

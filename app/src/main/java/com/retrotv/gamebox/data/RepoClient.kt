@@ -32,7 +32,12 @@ object RepoClient {
         val cover: String?
     )
 
-    data class Repo(val name: String, val games: List<RemoteGame>)
+    /** skipped: 索引中被跳过的条目，Pair(标题/ID, 原因) */
+    data class Repo(
+        val name: String,
+        val games: List<RemoteGame>,
+        val skipped: List<Pair<String, String>> = emptyList()
+    )
 
     private const val CONNECT_TIMEOUT = 10000
     private const val READ_TIMEOUT = 20000
@@ -84,15 +89,35 @@ object RepoClient {
             arr = root as JSONArray
         }
         val games = mutableListOf<RemoteGame>()
+        val skipped = mutableListOf<Pair<String, String>>()
+        val seenIds = HashSet<String>()
+        val seenUrls = HashSet<String>()
         for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            val url = o.optString("url")
-            if (url.isEmpty()) continue
+            val o = arr.optJSONObject(i)
+            if (o == null) {
+                skipped.add("第 ${i + 1} 项" to "不是有效的 JSON 对象")
+                continue
+            }
+            val url = o.optString("url").trim()
+            val id = o.optString("id", "repo_$i").ifBlank { "repo_$i" }
+            val title = o.optString("title", GameStore.titleForFile(url)).ifBlank { id }
+            if (url.isEmpty()) {
+                skipped.add(title to "索引项缺少 url")
+                continue
+            }
+            if (!seenIds.add(id)) {
+                skipped.add(title to "索引内 id 重复：$id")
+                continue
+            }
+            if (!seenUrls.add(url)) {
+                skipped.add(title to "索引内 url 重复")
+                continue
+            }
             val sys = o.optString("system", GameStore.systemForFile(url) ?: "gba").lowercase()
             games.add(
                 RemoteGame(
-                    id = o.optString("id", "repo_$i"),
-                    title = o.optString("title", GameStore.titleForFile(url)),
+                    id = id,
+                    title = title,
                     system = sys,
                     url = url,
                     size = o.optLong("size", -1L),
@@ -101,7 +126,7 @@ object RepoClient {
                 )
             )
         }
-        return Repo(name, games)
+        return Repo(name, games, skipped)
     }
 
     private fun httpGetText(urlStr: String): String {

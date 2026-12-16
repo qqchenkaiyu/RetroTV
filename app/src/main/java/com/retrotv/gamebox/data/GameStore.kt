@@ -60,7 +60,7 @@ object GameStore {
     fun titleForFile(name: String): String =
         name.substringBeforeLast('.').replace('_', ' ').trim().ifEmpty { name }
 
-    fun load(c: Context): MutableList<Game> {
+    @Synchronized fun load(c: Context): MutableList<Game> {
         val out = mutableListOf<Game>()
         val f = indexFile(c)
         if (!f.exists()) return out
@@ -85,10 +85,18 @@ object GameStore {
             }
         } catch (_: Throwable) {
         }
+        // 老版本扫描记录可能没有 cover 字段，这里按 id 找回已下载的封面文件。
+        for (i in out.indices) {
+            val g = out[i]
+            val current = g.cover
+            if (!current.isNullOrBlank() && File(current).exists()) continue
+            val local = File(coversDir(c), g.id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png")
+            if (local.exists()) out[i] = g.copy(cover = local.absolutePath)
+        }
         return out
     }
 
-    fun save(c: Context, list: List<Game>) {
+    @Synchronized fun save(c: Context, list: List<Game>) {
         val arr = JSONArray()
         for (g in list) {
             arr.put(
@@ -99,20 +107,44 @@ object GameStore {
                     .put("url", g.url ?: JSONObject.NULL).put("lastUsed", g.lastUsed)
             )
         }
-        indexFile(c).writeText(arr.toString())
+        val target = indexFile(c)
+        val tmp = File(target.absolutePath + ".tmp")
+        tmp.writeText(arr.toString())
+        if (target.exists()) target.delete()
+        tmp.renameTo(target)
     }
 
-    /** Adds a game, deduplicating by file path. Returns true if newly added. */
-    fun add(c: Context, g: Game): Boolean {
+    /**
+     * 添加或更新游戏。重新扫描资源库时，用新元数据（尤其是封面）更新已有记录，
+     * 同时保留玩家的 lastUsed / addedAt，避免重新扫描后封面一直为空。
+     * 返回 true 表示新增，false 表示更新了已有记录。
+     */
+    @Synchronized fun add(c: Context, g: Game): Boolean {
         val list = load(c)
-        if (list.any { File(it.file).absolutePath == File(g.file).absolutePath }) return false
+        val idx = list.indexOfFirst {
+            it.id == g.id || File(it.file).absolutePath == File(g.file).absolutePath
+        }
+        if (idx >= 0) {
+            val old = list[idx]
+            list[idx] = old.copy(
+                title = g.title,
+                system = g.system,
+                source = g.source,
+                size = g.size,
+                file = g.file,
+                url = g.url ?: old.url,
+                cover = g.cover ?: old.cover
+            )
+            save(c, list)
+            return false
+        }
         list.add(0, g)
         save(c, list)
         return true
     }
 
     /** Mark a game as recently played, used for cache eviction. */
-    fun touch(c: Context, id: String) {
+    @Synchronized fun touch(c: Context, id: String) {
         val list = load(c)
         var changed = false
         for (i in list.indices) {
@@ -126,7 +158,7 @@ object GameStore {
     }
 
     /** Keep at most [max] downloaded network games; evict least recently used. */
-    fun enforceCacheLimit(c: Context, max: Int = 20): Int {
+    @Synchronized fun enforceCacheLimit(c: Context, max: Int = 20): Int {
         val list = load(c)
         val cached = list.filter { !it.url.isNullOrBlank() && File(it.file).exists() }
             .sortedBy { it.lastUsed }
@@ -151,7 +183,7 @@ object GameStore {
     }
 
     /** One-time cleanup: remove legacy local games that have no repository URL. */
-    fun removeAllLocal(c: Context): Int {
+    @Synchronized fun removeAllLocal(c: Context): Int {
         val list = load(c)
         val local = list.filter { it.url.isNullOrBlank() }
         if (local.isEmpty()) return 0
@@ -164,14 +196,14 @@ object GameStore {
         return local.size
     }
 
-    fun removeById(c: Context, id: String) {
+    @Synchronized fun removeById(c: Context, id: String) {
         val list = load(c)
         list.removeAll { it.id == id }
         save(c, list)
     }
 
     /** Scans the app's roms directory and registers any unknown ROM files. */
-    fun scanRomsDir(c: Context): Int {
+    @Synchronized fun scanRomsDir(c: Context): Int {
         val dir = romsDir(c)
         val list = load(c)
         val known = list.map { File(it.file).absolutePath }.toSet()

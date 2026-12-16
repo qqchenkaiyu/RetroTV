@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.retrotv.gamebox.data.Game
 import com.retrotv.gamebox.data.GameStore
 import com.retrotv.gamebox.data.RepoClient
+import com.retrotv.gamebox.data.RepoScanManager
 import com.retrotv.gamebox.emu.InputMapper
 import com.retrotv.gamebox.ui.GameAdapter
 import java.io.File
@@ -25,12 +26,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCount: TextView
     private lateinit var tvPad: TextView
     private lateinit var btnLibrary: Button
+    private lateinit var btnSettings: Button
     private lateinit var categoryButtons: Map<String, Button>
 
     private val allGames = mutableListOf<Game>()
     private val games = mutableListOf<Game>()
     private var currentCategory = "all"
     private lateinit var adapter: GameAdapter
+
+    private val scanListener: (RepoScanManager.State) -> Unit = {
+        runOnUiThread { reload(focus = false) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +48,7 @@ class MainActivity : AppCompatActivity() {
         tvCount = findViewById(R.id.tvCount)
         tvPad = findViewById(R.id.tvPad)
         btnLibrary = findViewById(R.id.btnLibrary)
+        btnSettings = findViewById(R.id.btnSettings)
 
         categoryButtons = mapOf(
             "all" to findViewById(R.id.catAll),
@@ -66,9 +73,22 @@ class MainActivity : AppCompatActivity() {
         btnLibrary.setOnClickListener {
             startActivity(Intent(this, LibraryActivity::class.java))
         }
+        btnSettings.setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
 
         // Only JSON repository games are supported now; remove legacy local imports.
         GameStore.removeAllLocal(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        RepoScanManager.addListener(scanListener)
+    }
+
+    override fun onStop() {
+        RepoScanManager.removeListener(scanListener)
+        super.onStop()
     }
 
     override fun onResume() {
@@ -76,16 +96,16 @@ class MainActivity : AppCompatActivity() {
         reload()
     }
 
-    private fun reload() {
+    private fun reload(focus: Boolean = true) {
         allGames.clear()
         // Network games stay in the library even when their local cache has been evicted.
         allGames.addAll(GameStore.load(this).filter {
             !it.url.isNullOrBlank() || File(it.file).exists()
         })
-        applyCategory()
+        applyCategory(focus)
     }
 
-    private fun applyCategory() {
+    private fun applyCategory(focus: Boolean = true) {
         games.clear()
         games.addAll(when (currentCategory) {
             "gba" -> allGames.filter { it.system == "gba" }
@@ -101,12 +121,15 @@ class MainActivity : AppCompatActivity() {
         }
         adapter.notifyDataSetChanged()
         emptyView.visibility = if (games.isEmpty()) View.VISIBLE else View.GONE
-        tvCount.text = if (allGames.isEmpty()) "" else "$currentCategory ${games.size} / ${allGames.size} 个游戏"
+        val suffix = if (RepoScanManager.isRunning()) "（扫描中）" else ""
+        tvCount.text = if (allGames.isEmpty()) "" else "$currentCategory ${games.size} / ${allGames.size} 个游戏$suffix"
         updateGamepadStatus()
-        if (games.isNotEmpty()) {
-            rv.post { rv.layoutManager?.findViewByPosition(0)?.requestFocus() }
-        } else {
-            btnLibrary.requestFocus()
+        if (focus) {
+            if (games.isNotEmpty()) {
+                rv.post { rv.layoutManager?.findViewByPosition(0)?.requestFocus() }
+            } else {
+                btnLibrary.requestFocus()
+            }
         }
     }
 

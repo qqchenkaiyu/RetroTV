@@ -1,0 +1,41 @@
+package com.retrotv.gamebox
+
+import android.content.Context
+
+/**
+ * 模拟器设置的全局配置：加速（快进）与 FPS 显示。
+ * 设置页与游戏内暂停菜单共用同一份配置。
+ */
+object EmulatorSettings {
+
+    private const val PREF = "cfg"
+    private const val KEY_FF = "fast_forward"
+    private const val KEY_SPEED = "speed_mult"
+    private const val KEY_FPS = "show_fps"
+
+    /** 加速倍率可选项：1x / 1.5x / 2x / 3x / 4x */
+    val SPEEDS = floatArrayOf(1f, 1.5f, 2f, 3f, 4f)
+
+    private fun prefs(c: Context) = c.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+
+    fun fastForward(c: Context): Boolean = prefs(c).getBoolean(KEY_FF, false)
+
+    fun setFastForward(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean(KEY_FF, enabled).apply()
+    }
+
+    fun speed(c: Context): Float = prefs(c).getFloat(KEY_SPEED, 2f).coerceIn(1f, 4f)
+
+    fun setSpeed(c: Context, value: Float) {
+        prefs(c).edit().putFloat(KEY_SPEED, value.coerceIn(1f, 4f)).apply()
+    }
+
+    fun showFps(c: Context): Boolean = prefs(c).getBoolean(KEY_FPS, false)
+
+    fun setShowFps(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean(KEY_FPS, enabled).apply()
+    }
+
+    fun formatSpeed(value: Float): String =
+        if (value == value.toInt().toFloat()) "${value.toInt()}x" else "${value}x"
+}
