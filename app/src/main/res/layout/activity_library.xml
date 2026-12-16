@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_screen"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingLeft="40dp"
+        android:paddingTop="26dp"
+        android:paddingRight="40dp"
+        android:paddingBottom="30dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="资源库 / 设置"
+            android:textColor="#FFFFFF"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="JSON 资源库地址（http://…/index.json，也支持本机路径如 /sdcard/repo/index.json）"
+            android:textColor="#9FB0D0"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/etRepoUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_input"
+            android:hint="http://192.168.1.100:8080/index.json"
+            android:inputType="textUri"
+            android:maxLines="1"
+            android:padding="14dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#5B6885"
+            android:textSize="16sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnFetch"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="保存并拉取列表" />
+
+            <Button
+                android:id="@+id/btnImport"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="从 U 盘 / 文件夹导入" />
+
+            <Button
+                android:id="@+id/btnRescan"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="扫描应用目录" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:lineSpacingExtra="3dp"
+            android:text=""
+            android:textColor="#FFC857"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/tvRepoName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text=""
+            android:textColor="#FFFFFF"
+            android:textSize="17sp" />
+
+        <LinearLayout
+            android:id="@+id/llRemote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:lineSpacingExtra="5dp"
+            android:text="资源库 JSON 格式示例：\n{\n  &quot;name&quot;: &quot;我的资源库&quot;,\n  &quot;games&quot;: [\n    {&quot;id&quot;:&quot;g1&quot;, &quot;title&quot;:&quot;游戏名&quot;, &quot;system&quot;:&quot;gba&quot;, &quot;url&quot;:&quot;http://192.168.1.100:8080/roms/game.gba&quot;, &quot;size&quot;:8388608, &quot;sha1&quot;:&quot;可选校验&quot;, &quot;cover&quot;:&quot;http://192.168.1.100:8080/covers/g1.png&quot;}\n  ]\n}\n\nsystem 可选：gba / gbc / arcade（街机为 .zip romset，NeoGeo 需把 neogeo.zip 放到应用的 files/system 目录）/ nes（FC，.nes）/ snes（SFC，.sfc 或 .smc）。\n\n也可以把 ROM 直接放进 /sdcard/Android/data/com.retrotv.gamebox/files/roms/ 后点「扫描应用目录」，或用 adb push 推送。\n\n开源说明：本应用以 GPLv3 开源；模拟器核心来自 libretro（mGBA / Gambatte / FBNeo / FCEUmm / Snes9x）。请只使用你拥有合法授权的游戏文件，资源库由使用者自行提供，应用本身不内置任何商业 ROM。"
+            android:textColor="#7F8DAA"
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>

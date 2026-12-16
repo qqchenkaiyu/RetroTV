@@ -1,0 +1,14 @@
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+app/.cxx/
+
+# 预编译模拟器核心（体积较大，用 tools/fetch_cores.py 下载）
+app/src/main/jniLibs/
+
+# 构建产物
+dist/

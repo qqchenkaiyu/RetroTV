@@ -1,0 +1,13 @@
+{
+  "name": "RetroTV 示例资源库",
+  "games": [
+    {
+      "id": "test",
+      "title": "按键变色测试 ROM",
+      "system": "gba",
+      "url": "roms/test.gba",
+      "size": 32768,
+      "cover": "covers/test.png"
+    }
+  ]
+}
