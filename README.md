@@ -8,6 +8,10 @@ Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(
 ## 当前功能
 
 - **海报墙游戏库**：遥控器方向键导航；按「全部 / GBA / GBC / FC / SFC / MD / 街机」分类；JSON 资源库带 `cover` 时自动下载封面并展示，缺失时回退到彩色系统标签。
+- **首字母搜索**：标题栏搜索框输入中文拼音首字母即可过滤游戏（例如 `KD` → 口袋妖怪），**每多打一个字母结果就更少**（实测 1893 个游戏里 `K` 命中 765 → `KD` 命中 123 → `KDYG` 命中 67）。三种匹配按优先级：连续首字母 → 首字母子序列 → 中文关键字直接包含。
+  - 输入方式：遥控器数字键按手机 T9 映射（`2=ABC` … `9=WXYZ`）、外接实体键盘直接打 A-Z、外接中文输入法直接打中文。
+  - 键位：返回键 = 退格（字母用完才退出对话框）、长按返回 = 清空、菜单键 = 打开资源库。
+  - 词表：`app/src/main/assets/pinyin_initials.txt`（GB2312 一级汉字 + 824 个多音字读音），由 `tools/gen_pinyin_initials.py` 用 pypinyin 生成。
 - **模拟器**：6 个系统 / 6 个核心，按扩展名自动选择：
 
   | 系统 | 核心 | 扩展名 |
@@ -64,6 +68,7 @@ Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(
 | Start / Select | 按当前映射 | — |
 | L / R / L2 / R2 | 按当前映射 | — |
 | 暂停菜单 | — | 返回键 |
+| 搜索输入 | A-Z 直接输入 | 数字键 T9（2=ABC…9=WXYZ） |
 
 暂停菜单包含：继续游戏、加速开关、加速倍率、FPS 显示开关、设置、保存即时存档、读取即时存档、删除即时存档、保存 SRAM、退出游戏。
 
@@ -97,10 +102,12 @@ RetroTV/
 │  │  ├─ EmulatorActivity.kt      # 模拟器页：GL、音频、输入、加速、FPS、暂停菜单、存档
 │  │  ├─ emu/RetroCore.kt         # JNI 声明与核心映射
 │  │  ├─ emu/InputMapper.kt       # 可配置按键/摇杆映射
-│  │  ├─ data/GameStore.kt        # 游戏库持久化、缓存目录、LRU 淘汰
+│  │  ├─ data/GameStore.kt        # 游戏库持久化、缓存目录、LRU 淘汰、批量写入
+│  │  ├─ data/Pinyin.kt           # 中文拼音首字母表查询与匹配（首字母 / 子序列 / 中文关键字）
 │  │  ├─ data/RepoClient.kt       # JSON 索引拉取、ROM 与封面下载
 │  │  ├─ data/RepoScanManager.kt  # 应用级后台扫描、多线程封面下载、进度广播
 │  │  └─ ui/GameAdapter.kt        # 海报墙适配器
+│  ├─ assets/pinyin_initials.txt # 拼音首字母词表（不入库，由 tools/gen_pinyin_initials.py 生成）
 │  ├─ jniLibs/<abi>/libretro_*.so # 预编译核心（不入库，由 tools/fetch_cores.py 下载）
 │  └─ res/                        # 布局、主题、banner、图标
 ├─ repo/                          # 示例资源库
@@ -110,5 +117,6 @@ RetroTV/
 ├─ tools/import_chinese_packs.py  # 中文合集导入、FC 标题+SHA-1 去重、重建索引与封面
 ├─ tools/fetch_covers.py         # 从 libretro 缩略图库下载真实盒绘
 ├─ tools/gen_title_covers.py     # 无盒绘的游戏生成中文标题封面兜底
+├─ tools/gen_pinyin_initials.py  # 生成 assets/pinyin_initials.txt 拼音首字母词表
 └─ tools/gen_assets.py            # banner / 图标生成脚本
 ```
