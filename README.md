@@ -131,6 +131,11 @@ gradle assembleDebug          # 产物在 app/build/outputs/apk/debug/
 - **SFC**：Snes9x 加载开源 `HelloWorld.sfc`（256x224 @ 60.10fps, 32040Hz），"Hello, World!" 画面正常（`screenshots/emu_sfc.png`）
 - **分包**：`app-arm64-v8a-debug.apk` 只含 arm64-v8a 的 6 个 so；`app-armeabi-v7a-debug.apk` 只含 armeabi-v7a 的 6 个 so
 
+真机验证（32 位，坚果 JmGO 投影仪，Android 9，`ro.product.cpu.abilist=armeabi-v7a,armeabi`）：
+
+- `adb install` 32 位 APK 成功，`primaryCpuAbi=armeabi-v7a`
+- 32 位核心从 `/lib/arm/` 加载成功并进入游戏：mGBA（test.gba，240x160 @ 59.73fps）、FCEUmm（nestest.nes，256x240 @ 60.10fps）、Snes9x（hello.sfc，256x224 @ 60.10fps），进程存活无崩溃
+
 尚未在真机/真实素材上验证：
 
 - GBC（Gambatte）与街机（FBNeo）核心已打包并通过符号校验，但还没有用真实 GBC / 街机 ROM 跑过（GBC 需要 .gbc/.gb 文件，街机需要对应 romset zip）
