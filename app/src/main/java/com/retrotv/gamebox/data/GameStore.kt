@@ -11,8 +11,11 @@ data class Game(
     val system: String,
     val file: String,
     val source: String,
+    val size: Long = -1L,
     val cover: String? = null,
-    val addedAt: Long = System.currentTimeMillis()
+    val addedAt: Long = System.currentTimeMillis(),
+    val url: String? = null,
+    val lastUsed: Long = 0L
 )
 
 object GameStore {
@@ -24,7 +27,17 @@ object GameStore {
     fun savesDir(c: Context): File = File(c.filesDir, "saves").apply { mkdirs() }
     fun statesDir(c: Context): File = File(c.filesDir, "states").apply { mkdirs() }
     fun systemDir(c: Context): File = File(c.filesDir, "system").apply { mkdirs() }
+    fun cacheDir(c: Context): File = File(c.filesDir, "roms/cache").apply { mkdirs() }
     private fun indexFile(c: Context): File = File(c.filesDir, "games.json")
+
+    /** Deterministic local cache path for a remote game, based on its repository id. */
+    fun cachePathFor(c: Context, id: String, url: String, system: String = "gba"): File {
+        val cleanId = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val ext = url.substringBefore('?').substringAfterLast('.', "").lowercase()
+            .takeIf { it in setOf("gba", "gbc", "gb", "zip", "nes", "sfc", "smc") }
+            ?: system.lowercase()
+        return File(cacheDir(c), "$cleanId.$ext")
+    }
 
     fun systemForFile(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
         "gba" -> "gba"
@@ -62,8 +75,11 @@ object GameStore {
                         system = o.optString("system", "gba"),
                         file = o.optString("file"),
                         source = o.optString("source", "local"),
-                        cover = if (o.has("cover")) o.optString("cover") else null,
-                        addedAt = o.optLong("addedAt")
+                        size = o.optLong("size", -1L),
+                        cover = if (o.has("cover") && !o.isNull("cover")) o.optString("cover") else null,
+                        addedAt = o.optLong("addedAt"),
+                        url = if (o.has("url") && !o.isNull("url")) o.optString("url") else null,
+                        lastUsed = o.optLong("lastUsed")
                     )
                 )
             }
@@ -78,8 +94,9 @@ object GameStore {
             arr.put(
                 JSONObject()
                     .put("id", g.id).put("title", g.title).put("system", g.system)
-                    .put("file", g.file).put("source", g.source)
+                    .put("file", g.file).put("source", g.source).put("size", g.size)
                     .put("cover", g.cover ?: JSONObject.NULL).put("addedAt", g.addedAt)
+                    .put("url", g.url ?: JSONObject.NULL).put("lastUsed", g.lastUsed)
             )
         }
         indexFile(c).writeText(arr.toString())
@@ -92,6 +109,59 @@ object GameStore {
         list.add(0, g)
         save(c, list)
         return true
+    }
+
+    /** Mark a game as recently played, used for cache eviction. */
+    fun touch(c: Context, id: String) {
+        val list = load(c)
+        var changed = false
+        for (i in list.indices) {
+            if (list[i].id == id) {
+                list[i] = list[i].copy(lastUsed = System.currentTimeMillis())
+                changed = true
+                break
+            }
+        }
+        if (changed) save(c, list)
+    }
+
+    /** Keep at most [max] downloaded network games; evict least recently used. */
+    fun enforceCacheLimit(c: Context, max: Int = 20): Int {
+        val list = load(c)
+        val cached = list.filter { !it.url.isNullOrBlank() && File(it.file).exists() }
+            .sortedBy { it.lastUsed }
+        if (cached.size <= max) return 0
+        val evict = cached.take(cached.size - max)
+        val evictPaths = evict.map { File(it.file).absolutePath }.toSet()
+        evict.forEach { File(it.file).delete() }
+        val updated = list.map { g ->
+            if (File(g.file).absolutePath in evictPaths) g.copy(lastUsed = 0L) else g
+        }
+        save(c, updated)
+        return evict.size
+    }
+
+    /** Configurable cache size, stored in SharedPreferences. */
+    fun cacheLimit(c: Context): Int =
+        c.getSharedPreferences("cfg", Context.MODE_PRIVATE).getInt("cache_limit", 20).coerceIn(1, 200)
+
+    fun setCacheLimit(c: Context, value: Int) {
+        c.getSharedPreferences("cfg", Context.MODE_PRIVATE).edit()
+            .putInt("cache_limit", value.coerceIn(1, 200)).apply()
+    }
+
+    /** One-time cleanup: remove legacy local games that have no repository URL. */
+    fun removeAllLocal(c: Context): Int {
+        val list = load(c)
+        val local = list.filter { it.url.isNullOrBlank() }
+        if (local.isEmpty()) return 0
+        try {
+            indexFile(c).copyTo(File(c.filesDir, "games_before_delete.json"), overwrite = true)
+        } catch (_: Throwable) {
+        }
+        local.forEach { File(it.file).delete() }
+        save(c, list.filter { !it.url.isNullOrBlank() })
+        return local.size
     }
 
     fun removeById(c: Context, id: String) {

@@ -56,10 +56,70 @@
             android:text="资源库 / 设置" />
     </LinearLayout>
 
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/catAll"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="全部" />
+
+            <Button
+                android:id="@+id/catGba"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="GBA" />
+
+            <Button
+                android:id="@+id/catGbc"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="GBC" />
+
+            <Button
+                android:id="@+id/catFc"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="FC" />
+
+            <Button
+                android:id="@+id/catSfc"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="SFC" />
+
+            <Button
+                android:id="@+id/catArcade"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="街机" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="8dp"
         android:layout_weight="1">
 
         <androidx.recyclerview.widget.RecyclerView
@@ -92,7 +152,7 @@
                 android:layout_marginTop="12dp"
                 android:gravity="center"
                 android:lineSpacingExtra="4dp"
-                android:text="按「资源库 / 设置」配置 JSON 资源库在线下载\n或从 U 盘 / 文件夹导入 .gba / .gbc / .nes / .sfc / .zip 文件"
+                android:text="按「资源库 / 设置」扫描网络资源库\n游戏只在启动时按需下载，缓存数量可在设置中修改"
                 android:textColor="#9FB0D0"
                 android:textSize="17sp" />
         </LinearLayout>
@@ -102,7 +162,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="方向键 选择 · OK 启动 · 返回键 打开资源库 · 手柄即插即用"
+        android:text="方向键 选择分类和游戏 · OK 启动 · 返回键 打开资源库 · 手柄即插即用"
         android:textColor="#66748F"
         android:textSize="13sp" />
 </LinearLayout>

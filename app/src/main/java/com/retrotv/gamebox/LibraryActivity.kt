@@ -1,18 +1,16 @@
 package com.retrotv.gamebox
 
 import android.content.Context
-import android.net.Uri
+import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.documentfile.provider.DocumentFile
 import com.retrotv.gamebox.data.Game
 import com.retrotv.gamebox.data.GameStore
 import com.retrotv.gamebox.data.RepoClient
@@ -21,214 +19,123 @@ import java.io.File
 class LibraryActivity : AppCompatActivity() {
 
     private lateinit var etRepoUrl: EditText
+    private lateinit var etCacheLimit: EditText
     private lateinit var tvStatus: TextView
     private lateinit var tvRepoName: TextView
     private lateinit var llRemote: LinearLayout
-
-    private var downloading = false
-
-    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
-        if (uri != null) importFromTree(uri)
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_library)
 
         etRepoUrl = findViewById(R.id.etRepoUrl)
+        etCacheLimit = findViewById(R.id.etCacheLimit)
         tvStatus = findViewById(R.id.tvStatus)
         tvRepoName = findViewById(R.id.tvRepoName)
         llRemote = findViewById(R.id.llRemote)
         val btnFetch = findViewById<Button>(R.id.btnFetch)
-        val btnImport = findViewById<Button>(R.id.btnImport)
-        val btnRescan = findViewById<Button>(R.id.btnRescan)
+        val btnSaveCache = findViewById<Button>(R.id.btnSaveCache)
 
         val prefs = getSharedPreferences("cfg", Context.MODE_PRIVATE)
-        etRepoUrl.setText(prefs.getString("repo_url", ""))
-        tvStatus.text = "应用 ROM 目录：${GameStore.romsDir(this).absolutePath}"
+        val saved = prefs.getString("repo_url", "").orEmpty()
+        etRepoUrl.setText(if (saved.isBlank()) DEFAULT_REPO_URL else saved)
+        etRepoUrl.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        etCacheLimit.setText(GameStore.cacheLimit(this).toString())
 
-        btnFetch.setOnClickListener { fetchRepo() }
-        btnImport.setOnClickListener { pickFolder.launch(null) }
-        btnRescan.setOnClickListener {
-            val added = GameStore.scanRomsDir(this)
-            tvStatus.text = "扫描完成：新增 $added 个游戏（目录：${GameStore.romsDir(this).absolutePath}）"
+        refreshStatus()
+
+        btnFetch.setOnClickListener { scanNetworkRepo() }
+        findViewById<Button>(R.id.btnRemap).setOnClickListener {
+            startActivity(Intent(this, RemapActivity::class.java))
+        }
+        btnSaveCache.setOnClickListener {
+            val value = etCacheLimit.text.toString().trim().toIntOrNull()
+            if (value == null || value < 1) {
+                Toast.makeText(this, "请输入 1-200 之间的数字", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            GameStore.setCacheLimit(this, value)
+            val evicted = GameStore.enforceCacheLimit(this, GameStore.cacheLimit(this))
+            refreshStatus()
+            Toast.makeText(
+                this,
+                "已保存：最多保留 ${GameStore.cacheLimit(this)} 个游戏${if (evicted > 0) "，清理了 $evicted 个旧缓存" else ""}",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
-    private fun fetchRepo() {
+    override fun onResume() {
+        super.onResume()
+        etCacheLimit.setText(GameStore.cacheLimit(this).toString())
+        refreshStatus()
+    }
+
+    private fun refreshStatus() {
+        tvStatus.text = "应用 ROM 目录：${GameStore.romsDir(this).absolutePath}\n" +
+            "网络扫描只加入游戏信息，不下载 ROM；启动游戏时按需下载，" +
+            "当前最多缓存 ${GameStore.cacheLimit(this)} 个。"
+    }
+
+    private fun scanNetworkRepo() {
         val url = etRepoUrl.text.toString().trim()
         if (url.isEmpty()) {
-            tvStatus.text = "请先填写资源库 JSON 地址（http://…/index.json 或本机文件路径）"
+            tvStatus.text = "请先填写资源库 JSON 地址"
             return
         }
         getSharedPreferences("cfg", Context.MODE_PRIVATE).edit().putString("repo_url", url).apply()
-        tvStatus.text = "正在拉取列表…"
-        llRemote.removeAllViews()
+        tvStatus.text = "正在扫描资源库（只读取游戏列表，不下载 ROM）…"
         tvRepoName.text = ""
+        llRemote.removeAllViews()
         Thread {
             try {
                 val repo = RepoClient.fetchIndex(url)
+                var added = 0
+                for (g in repo.games) {
+                    val cache = GameStore.cachePathFor(this, g.id, g.url, g.system)
+                    val coverFile = g.cover?.let { url ->
+                        val f = File(GameStore.coversDir(this), g.id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png")
+                        if (RepoClient.downloadCover(url, f)) f else null
+                    }
+                    val game = Game(
+                        id = g.id,
+                        title = g.title,
+                        system = g.system,
+                        file = cache.absolutePath,
+                        source = repo.name,
+                        size = g.size,
+                        cover = coverFile?.absolutePath,
+                        url = g.url
+                    )
+                    if (GameStore.add(this, game)) added++
+                }
+                GameStore.enforceCacheLimit(this, GameStore.cacheLimit(this))
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
-                    tvStatus.text = "拉取成功"
-                    tvRepoName.text = "资源库：${repo.name}（${repo.games.size} 个游戏）· 点击条目下载"
-                    llRemote.removeAllViews()
-                    if (repo.games.isEmpty()) {
-                        tvRepoName.text = "资源库：${repo.name}（没有游戏条目）"
+                    tvStatus.text = "扫描完成：新增 $added 个游戏，资源库共 ${repo.games.size} 个。" +
+                        "游戏只在启动时按需下载，本地最多缓存 ${GameStore.cacheLimit(this)} 个。"
+                    tvRepoName.text = "资源库：${repo.name}"
+                    val names = repo.games.take(12).joinToString("\n") { "· ${it.title}  [${GameStore.systemLabel(it.system)}]" }
+                    val summary = TextView(this).apply {
+                        text = names + if (repo.games.size > 12) "\n… 其余 ${repo.games.size - 12} 个见游戏厅" else ""
+                        textSize = 15f
+                        setTextColor(0xFF9FB0D0.toInt())
+                        setPadding(0, dp(8), 0, 0)
+                        gravity = Gravity.TOP or Gravity.START
                     }
-                    for (g in repo.games) addRemoteRow(g, repo.name)
+                    llRemote.addView(summary)
                 }
             } catch (t: Throwable) {
                 runOnUiThread {
-                    if (!isFinishing) tvStatus.text = "拉取失败：${t.message}"
+                    if (!isFinishing) tvStatus.text = "扫描失败：${t.message}"
                 }
-            }
-        }.start()
-    }
-
-    private fun addRemoteRow(g: RepoClient.RemoteGame, repoName: String) {
-        val ctx = this
-        val dest = File(GameStore.romsDir(ctx), safeFileName(g))
-        val exists = dest.exists()
-        val row = TextView(ctx).apply {
-            isFocusable = true
-            isClickable = true
-            textSize = 16f
-            setTextColor(0xFFFFFFFF.toInt())
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = getDrawable(R.drawable.selector_tile)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(6) }
-            text = rowText(g, exists, repoName)
-        }
-        row.setOnClickListener { startDownload(g, row, repoName) }
-        llRemote.addView(row)
-    }
-
-    private fun rowText(g: RepoClient.RemoteGame, exists: Boolean, repoName: String): String {
-        val size = if (g.size > 0) " · ${fmtSize(g.size)}" else ""
-        val prefix = if (exists) "✓ 已下载  " else "⬇ 下载  "
-        return "$prefix${g.title}  [${GameStore.systemLabel(g.system)}]$size"
-    }
-
-    private fun startDownload(g: RepoClient.RemoteGame, row: TextView, repoName: String) {
-        if (downloading) {
-            tvStatus.text = "已有下载任务进行中，请稍候…"
-            return
-        }
-        downloading = true
-        val ctx = this
-        val dest = File(GameStore.romsDir(ctx), safeFileName(g))
-        Thread {
-            try {
-                runOnUiThread { if (!isFinishing) row.text = "⏳ 0%  ${g.title}" }
-                RepoClient.download(g.url, dest, g.size, g.sha1) { pct ->
-                    runOnUiThread { if (!isFinishing) row.text = "⏳ $pct%  ${g.title}" }
-                }
-                var coverFile: File? = null
-                if (!g.cover.isNullOrBlank()) {
-                    val cf = File(GameStore.coversDir(ctx), g.id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".img")
-                    if (RepoClient.downloadCover(g.cover, cf)) coverFile = cf
-                }
-                val added = GameStore.add(
-                    ctx,
-                    Game(
-                        id = g.id, title = g.title, system = g.system,
-                        file = dest.absolutePath, source = repoName,
-                        cover = coverFile?.absolutePath
-                    )
-                )
-                runOnUiThread {
-                    if (!isFinishing) {
-                        row.text = rowText(g, true, repoName)
-                        tvStatus.text = if (added) "已添加到游戏库：${g.title}" else "文件已存在：${g.title}"
-                    }
-                }
-            } catch (t: Throwable) {
-                runOnUiThread {
-                    if (!isFinishing) {
-                        row.text = "✗ 下载失败  ${g.title}（${t.message}）"
-                        tvStatus.text = "下载失败：${t.message}"
-                    }
-                }
-            } finally {
-                downloading = false
-            }
-        }.start()
-    }
-
-    private fun safeFileName(g: RepoClient.RemoteGame): String {
-        val ext = g.url.substringBefore('?').substringAfterLast('.', "").lowercase()
-            .takeIf { it in listOf("gba", "gbc", "gb", "zip", "nes", "sfc", "smc") }
-            ?: when (g.system) {
-                "gba" -> "gba"
-                "gbc", "gb" -> "gbc"
-                "nes", "fc" -> "nes"
-                "snes", "sfc" -> "sfc"
-                else -> "zip"
-            }
-        val base = g.id.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "game_${System.currentTimeMillis()}" }
-        return if (base.lowercase().endsWith(".$ext")) base else "$base.$ext"
-    }
-
-    // ---------------- local import (SAF) ----------------
-
-    private fun importFromTree(uri: Uri) {
-        tvStatus.text = "正在从所选文件夹导入…"
-        Thread {
-            var copied = 0
-            var failed = 0
-            try {
-                val root = DocumentFile.fromTreeUri(this, uri)
-                if (root == null) {
-                    runOnUiThread { tvStatus.text = "无法读取所选文件夹" }
-                    return@Thread
-                }
-                val destDir = GameStore.romsDir(this)
-                val queue = ArrayDeque<Pair<DocumentFile, Int>>()
-                queue.add(root to 0)
-                var visited = 0
-                while (queue.isNotEmpty() && visited < 500) {
-                    val (doc, depth) = queue.removeFirst()
-                    visited++
-                    if (doc.isDirectory) {
-                        if (depth < 4) {
-                            for (child in doc.listFiles()) queue.add(child to depth + 1)
-                        }
-                    } else if (doc.isFile) {
-                        val name = doc.name ?: continue
-                        if (GameStore.systemForFile(name) == null) continue
-                        try {
-                            val out = File(destDir, name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
-                            contentResolver.openInputStream(doc.uri)?.use { input ->
-                                out.outputStream().use { input.copyTo(it) }
-                            } ?: throw java.io.IOException("无法打开文件")
-                            copied++
-                        } catch (_: Throwable) {
-                            failed++
-                        }
-                    }
-                }
-                val added = GameStore.scanRomsDir(this)
-                runOnUiThread {
-                    if (!isFinishing) {
-                        tvStatus.text = "导入完成：复制 $copied 个文件，新增 $added 个游戏" +
-                            if (failed > 0) "，失败 $failed 个" else ""
-                    }
-                }
-            } catch (t: Throwable) {
-                runOnUiThread { if (!isFinishing) tvStatus.text = "导入失败：${t.message}" }
             }
         }.start()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun fmtSize(b: Long): String = when {
-        b >= 1024 * 1024 -> String.format("%.1f MB", b / 1024.0 / 1024.0)
-        b >= 1024 -> String.format("%.0f KB", b / 1024.0)
-        else -> "$b B"
+    companion object {
+        const val DEFAULT_REPO_URL = "http://192.168.1.3:8000/index.json"
     }
 }

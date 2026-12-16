@@ -25,6 +25,9 @@ import com.retrotv.gamebox.emu.InputMapper
 import com.retrotv.gamebox.emu.RetroCore
 import java.io.File
 import java.nio.ByteBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
@@ -81,6 +84,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        InputMapper.load(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
@@ -375,22 +379,20 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         }
         menuShowing = true
         paused = true
-        val items = arrayOf("继续游戏", "保存即时存档", "读取即时存档", "保存 SRAM 存档", "退出游戏")
+        val items = arrayOf("继续游戏", "保存即时存档", "读取即时存档", "删除即时存档", "保存 SRAM 存档", "退出游戏")
         AlertDialog.Builder(this, R.style.DarkDialog)
             .setTitle("$gameTitle — 暂停")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> {
-                    }
-                    1 -> saveState()
-                    2 -> loadState()
-                    3 -> {
+                    0 -> Unit
+                    1 -> showSlotDialog("保存到哪个槽位") { saveState(it) }
+                    2 -> showSlotDialog("读取哪个槽位") { loadState(it) }
+                    3 -> showSlotDialog("删除哪个槽位") { deleteState(it) }
+                    4 -> {
                         saveSram(h)
                         toast("SRAM 已保存")
                     }
-                    4 -> {
-                        finish()
-                    }
+                    5 -> finish()
                 }
             }
             .setOnDismissListener {
@@ -400,7 +402,26 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             .show()
     }
 
-    private fun saveState() {
+    private fun stateFile(slot: Int): File = File(GameStore.statesDir(this), "${keyName}_s$slot.state")
+    private fun legacyStateFile(): File = File(GameStore.statesDir(this), "$keyName.state")
+
+    private fun stateLabel(slot: Int): String {
+        val f = stateFile(slot).takeIf { it.exists() } ?: legacyStateFile().takeIf { slot == 1 && it.exists() }
+        return if (f == null) "槽位 $slot（空）" else {
+            val t = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(f.lastModified()))
+            "槽位 $slot（$t · ${f.length() / 1024}KB）"
+        }
+    }
+
+    private fun showSlotDialog(title: String, action: (Int) -> Unit) {
+        val labels = (1..3).map { stateLabel(it) }.toTypedArray()
+        AlertDialog.Builder(this, R.style.DarkDialog)
+            .setTitle(title)
+            .setItems(labels) { _, which -> action(which + 1) }
+            .show()
+    }
+
+    private fun saveState(slot: Int) {
         val h = core
         if (h == 0L) return
         val size = RetroCore.nativeSerializeSize(h)
@@ -411,8 +432,9 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         val data = ByteArray(size)
         if (RetroCore.nativeSerialize(h, data)) {
             try {
-                File(GameStore.statesDir(this), "$keyName.state").writeBytes(data)
-                toast("即时存档已保存")
+                stateFile(slot).writeBytes(data)
+                if (slot == 1) legacyStateFile().writeBytes(data)
+                toast("已保存到槽位 $slot")
             } catch (t: Throwable) {
                 toast("写入失败：${t.message}")
             }
@@ -421,20 +443,32 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         }
     }
 
-    private fun loadState() {
+    private fun loadState(slot: Int) {
         val h = core
         if (h == 0L) return
-        val f = File(GameStore.statesDir(this), "$keyName.state")
-        if (!f.exists()) {
-            toast("还没有即时存档")
+        val f = stateFile(slot).takeIf { it.exists() } ?: legacyStateFile().takeIf { slot == 1 && it.exists() }
+        if (f == null) {
+            toast("槽位 $slot 还没有存档")
             return
         }
         try {
             val ok = RetroCore.nativeUnserialize(h, f.readBytes())
-            toast(if (ok) "即时存档已读取" else "读取失败（存档与当前游戏不匹配）")
+            toast(if (ok) "已读取槽位 $slot" else "读取失败（存档与当前游戏不匹配）")
         } catch (t: Throwable) {
             toast("读取失败：${t.message}")
         }
+    }
+
+    private fun deleteState(slot: Int) {
+        val a = stateFile(slot)
+        val b = legacyStateFile().takeIf { slot == 1 }
+        if ((!a.exists()) && (b == null || !b.exists())) {
+            toast("槽位 $slot 本来就是空的")
+            return
+        }
+        a.delete()
+        b?.delete()
+        toast("已删除槽位 $slot")
     }
 
     private fun saveSram(h: Long) {

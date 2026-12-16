@@ -11,8 +11,8 @@ android {
         applicationId = "com.retrotv.gamebox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0-mvp"
+        versionCode = 4
+        versionName = "0.3.0-mvp"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -49,6 +49,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Personal sideload build: sign with the debug key so it can overwrite the installed debug APK.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

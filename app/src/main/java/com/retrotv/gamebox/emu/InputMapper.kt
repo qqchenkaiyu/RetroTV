@@ -1,12 +1,15 @@
 package com.retrotv.gamebox.emu
 
+import android.content.Context
 import android.view.KeyEvent
 import android.view.MotionEvent
+import org.json.JSONObject
 
 /**
  * Maps Android key / axis events to libretro joypad bit indices.
  * Libretro button order: B=0 Y=1 SELECT=2 START=3 UP=4 DOWN=5 LEFT=6 RIGHT=7
  *                        A=8 X=9 L=10 R=11 L2=12 R2=13 L3=14 R3=15
+ * Mappings are user-configurable and persisted in SharedPreferences.
  */
 object InputMapper {
     const val B = 0
@@ -26,26 +29,92 @@ object InputMapper {
     const val L3 = 14
     const val R3 = 15
 
-    fun mapKey(code: Int): Int = when (code) {
-        KeyEvent.KEYCODE_BUTTON_A -> A
-        KeyEvent.KEYCODE_BUTTON_B -> B
-        KeyEvent.KEYCODE_BUTTON_X -> X
-        KeyEvent.KEYCODE_BUTTON_Y -> Y
-        KeyEvent.KEYCODE_BUTTON_L1 -> L
-        KeyEvent.KEYCODE_BUTTON_R1 -> R
-        KeyEvent.KEYCODE_BUTTON_L2 -> L2
-        KeyEvent.KEYCODE_BUTTON_R2 -> R2
-        KeyEvent.KEYCODE_BUTTON_THUMBL -> L3
-        KeyEvent.KEYCODE_BUTTON_THUMBR -> R3
-        KeyEvent.KEYCODE_BUTTON_START -> START
-        KeyEvent.KEYCODE_BUTTON_SELECT -> SELECT
-        KeyEvent.KEYCODE_DPAD_UP -> UP
-        KeyEvent.KEYCODE_DPAD_DOWN -> DOWN
-        KeyEvent.KEYCODE_DPAD_LEFT -> LEFT
-        KeyEvent.KEYCODE_DPAD_RIGHT -> RIGHT
-        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> A
-        else -> -1
+    private val defaults = mapOf(
+        KeyEvent.KEYCODE_BUTTON_A to A,
+        KeyEvent.KEYCODE_BUTTON_B to B,
+        KeyEvent.KEYCODE_BUTTON_X to X,
+        KeyEvent.KEYCODE_BUTTON_Y to Y,
+        KeyEvent.KEYCODE_BUTTON_L1 to L,
+        KeyEvent.KEYCODE_BUTTON_R1 to R,
+        KeyEvent.KEYCODE_BUTTON_L2 to L2,
+        KeyEvent.KEYCODE_BUTTON_R2 to R2,
+        KeyEvent.KEYCODE_BUTTON_THUMBL to L3,
+        KeyEvent.KEYCODE_BUTTON_THUMBR to R3,
+        KeyEvent.KEYCODE_BUTTON_START to START,
+        KeyEvent.KEYCODE_BUTTON_SELECT to SELECT,
+        KeyEvent.KEYCODE_DPAD_UP to UP,
+        KeyEvent.KEYCODE_DPAD_DOWN to DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT to LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT to RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER to A,
+        KeyEvent.KEYCODE_ENTER to A,
+        KeyEvent.KEYCODE_NUMPAD_ENTER to A
+    )
+
+    private val current = HashMap(defaults)
+
+    fun load(c: Context) {
+        current.clear()
+        current.putAll(defaults)
+        try {
+            val raw = c.getSharedPreferences("cfg", Context.MODE_PRIVATE).getString("input_map", null) ?: return
+            val o = JSONObject(raw)
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                current[k.toInt()] = o.getInt(k)
+            }
+        } catch (_: Throwable) {
+        }
     }
+
+    fun save(c: Context) {
+        val o = JSONObject()
+        current.forEach { (k, v) -> o.put(k.toString(), v) }
+        c.getSharedPreferences("cfg", Context.MODE_PRIVATE).edit().putString("input_map", o.toString()).apply()
+    }
+
+    fun reset() {
+        current.clear()
+        current.putAll(defaults)
+    }
+
+    fun mapping(): Map<Int, Int> = current.toMap()
+
+    fun setMapping(keyCode: Int, bit: Int) {
+        val it = current.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.value == bit && e.key != keyCode) it.remove()
+        }
+        current[keyCode] = bit
+    }
+
+    fun mapKey(code: Int): Int = current[code] ?: -1
+
+    fun labelForBit(bit: Int): String = when (bit) {
+        A -> "A"; B -> "B"; X -> "X"; Y -> "Y"
+        L -> "L"; R -> "R"; L2 -> "L2"; R2 -> "R2"
+        L3 -> "L3"; R3 -> "R3"
+        SELECT -> "SELECT"; START -> "START"
+        UP -> "↑"; DOWN -> "↓"; LEFT -> "←"; RIGHT -> "→"
+        else -> "未使用"
+    }
+
+    fun labelForKey(code: Int): String = try {
+        KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_")
+    } catch (_: Throwable) {
+        code.toString()
+    }
+
+    fun isMappableKey(code: Int): Boolean = code in setOf(
+        KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BUTTON_X,
+        KeyEvent.KEYCODE_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_R1,
+        KeyEvent.KEYCODE_BUTTON_L2, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_THUMBL,
+        KeyEvent.KEYCODE_BUTTON_THUMBR, KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_BUTTON_SELECT,
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT
+    )
 
     /** Computes a libretro joypad mask from joystick axes (left stick, hat, triggers). */
     fun axisMask(event: MotionEvent): Int {
