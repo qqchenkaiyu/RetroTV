@@ -2,6 +2,8 @@
 
 Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(SNES) / MD(Mega Drive) / 街机**。使用 libretro 核心、自研 JNI 桥和 OpenGL ES 渲染，面向遥控器与游戏手柄操作。
 
+> **交接文档：见 [HANDOFF.md](HANDOFF.md)**（设备与网络、静态服务器端口 8000、构建、推送到电视、安装到坚果投影、GitHub 推送方法、代码导航、待办）。
+>
 > 许可：GPLv3（见 `LICENSE`，因链接 GPL 核心）。模拟器核心版权归各自作者所有。
 > 本应用**不内置任何商业 ROM**，资源库由使用者自行提供。请只使用你拥有合法授权的游戏文件（自有卡带 dump、自制 homebrew、公有领域游戏）。
 
