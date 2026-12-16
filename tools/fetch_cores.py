@@ -26,6 +26,7 @@ CORES = {
     "fbneo": "FinalBurn Neo (街机)",
     "fceumm": "FCEUmm (FC/NES)",
     "snes9x": "Snes9x (SFC/SNES)",
+    "genesis_plus_gx": "Genesis Plus GX (MD/Genesis)",
 }
 
 

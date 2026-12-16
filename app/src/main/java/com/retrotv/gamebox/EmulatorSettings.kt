@@ -12,6 +12,7 @@ object EmulatorSettings {
     private const val KEY_FF = "fast_forward"
     private const val KEY_SPEED = "speed_mult"
     private const val KEY_FPS = "show_fps"
+    private const val KEY_SCAN_THREADS = "scan_threads"
 
     /** 加速倍率可选项：1x / 1.5x / 2x / 3x / 4x */
     val SPEEDS = floatArrayOf(1f, 1.5f, 2f, 3f, 4f)
@@ -38,4 +39,12 @@ object EmulatorSettings {
 
     fun formatSpeed(value: Float): String =
         if (value == value.toInt().toFloat()) "${value.toInt()}x" else "${value}x"
+
+    /** 扫描资源库时并行下载封面的线程数。低配电视可调小以避免卡顿。 */
+    fun scanThreads(c: Context): Int =
+        prefs(c).getInt(KEY_SCAN_THREADS, 3).coerceIn(1, 16)
+
+    fun setScanThreads(c: Context, value: Int) {
+        prefs(c).edit().putInt(KEY_SCAN_THREADS, value.coerceIn(1, 16)).apply()
+    }
 }

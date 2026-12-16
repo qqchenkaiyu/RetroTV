@@ -34,8 +34,22 @@ class MainActivity : AppCompatActivity() {
     private var currentCategory = "all"
     private lateinit var adapter: GameAdapter
 
+    /** 扫描期间的自动刷新不能抢走用户当前的焦点位置。 */
+    private var lastGamepadCheckAt = 0L
+    private var gamepadStatusCached: String? = null
+
     private val scanListener: (RepoScanManager.State) -> Unit = {
-        runOnUiThread { reload(focus = false) }
+        runOnUiThread {
+            // 扫描进行中不重读整个游戏库（上千条 JSON 会拖慢电视），
+            // 只在扫描真正结束时刷新一次。
+            if (!RepoScanManager.isRunning()) {
+                reload(focus = false)
+            } else {
+                val suffix = "（扫描中）"
+                tvCount.text = if (allGames.isEmpty()) "" else
+                    "$currentCategory ${games.size} / ${allGames.size} 个游戏$suffix"
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,6 +70,7 @@ class MainActivity : AppCompatActivity() {
             "gbc" to findViewById(R.id.catGbc),
             "fc" to findViewById(R.id.catFc),
             "sfc" to findViewById(R.id.catSfc),
+            "md" to findViewById(R.id.catMd),
             "arcade" to findViewById(R.id.catArcade)
         )
         categoryButtons.forEach { (category, button) ->
@@ -112,6 +127,7 @@ class MainActivity : AppCompatActivity() {
             "gbc" -> allGames.filter { it.system == "gbc" || it.system == "gb" }
             "fc" -> allGames.filter { it.system == "nes" || it.system == "fc" }
             "sfc" -> allGames.filter { it.system == "sfc" || it.system == "snes" }
+            "md" -> allGames.filter { it.system == "md" || it.system == "genesis" || it.system == "megadrive" }
             "arcade" -> allGames.filter { it.system == "arcade" }
             else -> allGames
         })
@@ -119,6 +135,8 @@ class MainActivity : AppCompatActivity() {
             button.isSelected = category == currentCategory
             button.alpha = if (category == currentCategory) 1f else 0.62f
         }
+        // 记住当前焦点所在的游戏位置，刷新后恢复，避免焦点被拉回顶部。
+        val focusedPosition = if (focus) -1 else currentFocusedPosition()
         adapter.notifyDataSetChanged()
         emptyView.visibility = if (games.isEmpty()) View.VISIBLE else View.GONE
         val suffix = if (RepoScanManager.isRunning()) "（扫描中）" else ""
@@ -130,10 +148,30 @@ class MainActivity : AppCompatActivity() {
             } else {
                 btnLibrary.requestFocus()
             }
+        } else if (focusedPosition >= 0) {
+            // 扫描期间列表会不断增长，恢复到用户原来停留的那一项。
+            rv.post {
+                val pos = focusedPosition.coerceAtMost(games.size - 1)
+                if (pos >= 0) rv.layoutManager?.findViewByPosition(pos)?.requestFocus()
+            }
         }
     }
 
+    /** 当前获得焦点的游戏在列表中的位置，没有焦点时返回 -1。 */
+    private fun currentFocusedPosition(): Int {
+        val focused = rv.findFocus() ?: return -1
+        val holder = rv.getChildViewHolder(focused)
+        return holder?.adapterPosition ?: -1
+    }
+
     private fun updateGamepadStatus() {
+        // 手柄连接状态变化不频繁，缓存 5 秒，避免每次刷新都枚举输入设备。
+        val now = System.currentTimeMillis()
+        if (now - lastGamepadCheckAt < 5000L && gamepadStatusCached != null) {
+            tvPad.text = gamepadStatusCached
+            return
+        }
+        lastGamepadCheckAt = now
         val im = getSystemService(INPUT_SERVICE) as android.hardware.input.InputManager
         val names = mutableListOf<String>()
         for (id in im.inputDeviceIds) {
@@ -143,12 +181,17 @@ class MainActivity : AppCompatActivity() {
                 (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
             if (isPad && !d.isVirtual) names.add(d.name)
         }
-        tvPad.text = if (names.isEmpty()) "未检测到手柄（可用遥控器）" else "手柄: " + names.joinToString(" / ")
+        gamepadStatusCached = if (names.isEmpty()) "未检测到手柄（可用遥控器）" else "手柄: " + names.joinToString(" / ")
+        tvPad.text = gamepadStatusCached
     }
 
     private fun startGame(g: Game) {
         val local = File(g.file)
-        if (!local.exists() && !g.url.isNullOrBlank()) {
+        // 只有「文件存在且非空」才算已下载。上次下载被中断会留下 0 字节文件，
+        // 若只判断 exists() 就会跳过下载直接进模拟器，然后被核心报
+        // "ROM is missing or too small"。
+        val cached = local.exists() && local.length() > 0
+        if (!cached && !g.url.isNullOrBlank()) {
             downloadAndStart(g, local)
         } else {
             GameStore.touch(this, g.id)
@@ -174,8 +217,15 @@ class MainActivity : AppCompatActivity() {
                     launchEmulator(g)
                 }
             } catch (t: Throwable) {
+                // 失败时清掉半成品，避免下次被当成「已下载」而跳过下载。
+                try {
+                    local.delete()
+                    File(local.absolutePath + ".part").delete()
+                } catch (_: Throwable) {
+                }
+                android.util.Log.w("RetroTV", "download failed for ${g.id}: ${t.message}")
                 runOnUiThread {
-                    Toast.makeText(this@MainActivity, "下载失败：${t.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "下载失败：${t.message}", Toast.LENGTH_LONG).show()
                     reload()
                 }
             }

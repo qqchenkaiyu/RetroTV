@@ -126,6 +126,8 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             textSize = 22f
             setTextColor(0xFFFFFFFF.toInt())
             gravity = Gravity.CENTER
+            setPadding(60, 40, 60, 40)
+            setBackgroundColor(0xCC000000.toInt())
         }
         root.addView(statusText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
@@ -154,23 +156,54 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     }
 
     private fun startCore(rom: String, system: String) {
-        val coreFile = RetroCore.coreForSystem(system)
+        val primary = RetroCore.coreForSystem(system)
         Thread {
             try {
-                val libPath = File(applicationInfo.nativeLibraryDir, coreFile).absolutePath
                 val systemDir = GameStore.systemDir(this).absolutePath
                 val saveDir = GameStore.savesDir(this).absolutePath
-                val h = RetroCore.nativeLoad(libPath)
-                if (h == 0L) {
-                    fail("核心加载失败：$coreFile")
+                // ROM 缺失或为 0 字节时直接给出明确提示，
+                // 而不是让核心报含糊的 "ROM is missing or too small"。
+                val romFile = File(rom)
+                if (!romFile.exists() || romFile.length() == 0L) {
+                    fail(
+                        "ROM 文件不可用：${romFile.name}\n" +
+                            "存在：${romFile.exists()}，大小：${if (romFile.exists()) "${romFile.length()} 字节" else "无"}\n" +
+                            "路径：$rom\n请删除该缓存后重新下载。"
+                    )
                     return@Thread
                 }
-                RetroCore.nativeSetDirs(h, systemDir, saveDir)
-                RetroCore.nativeInit(h)
-                val ok = RetroCore.nativeLoadGame(h, rom)
-                if (!ok) {
+                // GBC/GB 先用 Gambatte，失败时回退到同样支持 GB/GBC 的 mGBA。
+                val candidates = if (system == "gbc" || system == "gb") {
+                    listOf("libretro_gambatte.so", "libretro_mgba.so")
+                } else listOf(primary)
+
+                var h = 0L
+                var ok = false
+                var tried = ""
+                var coreMissing = false
+                for (cf in candidates) {
+                    tried = cf
+                    val libPath = File(applicationInfo.nativeLibraryDir, cf).absolutePath
+                    if (!File(libPath).exists()) {
+                        coreMissing = true
+                        continue
+                    }
+                    h = RetroCore.nativeLoad(libPath)
+                    if (h == 0L) continue
+                    RetroCore.nativeSetDirs(h, systemDir, saveDir)
+                    RetroCore.nativeInit(h)
+                    ok = RetroCore.nativeLoadGame(h, rom)
+                    if (ok) break
                     RetroCore.nativeUnload(h)
-                    fail("ROM 加载失败（街机游戏需要完整 romset，NeoGeo 还需要 neogeo.zip BIOS 放到 system 目录）")
+                    h = 0L
+                }
+                if (h == 0L || !ok) {
+                    val msg = if (coreMissing) {
+                        "核心缺失：找不到 $tried\n请安装包含该核心的 APK 版本"
+                    } else {
+                        loadErrorMessage(system, tried, rom)
+                    }
+                    fail(msg)
                     return@Thread
                 }
                 val av = IntArray(4)
@@ -205,7 +238,38 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             statusText.visibility = View.VISIBLE
             statusText.text = msg
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            handler.postDelayed({ if (!isFinishing) finish() }, 2500)
+            handler.postDelayed({ if (!isFinishing) finish() }, 3500)
+        }
+    }
+
+    /**
+     * 加载失败时给出可诊断的信息：核心名、文件大小、扩展名与路径，
+     * 方便判断是 ROM 本身损坏、扩展名不匹配，还是核心缺失。
+     */
+    private fun loadErrorMessage(system: String, triedCore: String, rom: String): String {
+        val f = File(rom)
+        val sizeKb = if (f.exists()) "${f.length() / 1024} KB" else "文件不存在"
+        val ext = f.extension.lowercase().ifEmpty { "无扩展名" }
+        val coreName = when (system) {
+            "gba" -> "mGBA"
+            "gbc", "gb" -> "Gambatte"
+            "arcade" -> "FBNeo"
+            "nes", "fc" -> "FCEUmm"
+            "snes", "sfc" -> "Snes9x"
+            "md", "genesis", "megadrive" -> "Genesis Plus GX"
+            else -> "mGBA"
+        }
+        val head = "加载失败：$coreName 无法载入该文件\n" +
+            "文件：${f.name}（$ext，$sizeKb）\n" +
+            "路径：$rom"
+        return when (system) {
+            "arcade" -> head + "\n街机需要完整 romset（.zip），NeoGeo 还需把 neogeo.zip 放到系统 files/system 目录"
+            "gbc", "gb" -> head + "\nGBC 游戏需要 .gbc/.gb 文件；已尝试 Gambatte 与 mGBA 两个核心"
+            "gba" -> head + "\nGBA 游戏需要 .gba 文件"
+            "nes", "fc" -> head + "\nFC 游戏需要 .nes 文件"
+            "snes", "sfc" -> head + "\nSFC 游戏需要 .sfc 或 .smc 文件"
+            "md", "genesis", "megadrive" -> head + "\nMD 游戏需要 .md 或 .gen 文件"
+            else -> head
         }
     }
 

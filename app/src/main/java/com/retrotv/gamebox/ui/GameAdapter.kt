@@ -41,6 +41,7 @@ class GameAdapter(
             "arcade" -> "ARC"
             "nes", "fc" -> "FC"
             "snes", "sfc" -> "SFC"
+            "md", "genesis", "megadrive" -> "MD"
             else -> "ROM"
         }
         holder.placeholder.text = label
@@ -51,6 +52,7 @@ class GameAdapter(
                 "arcade" -> 0xFFFF8A65.toInt()
                 "nes", "fc" -> 0xFFFF5252.toInt()
                 "snes", "sfc" -> 0xFFFFB300.toInt()
+                "md", "genesis", "megadrive" -> 0xFF4FC3F7.toInt()
                 else -> 0xFF9FB0D0.toInt()
             }
         )

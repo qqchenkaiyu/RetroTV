@@ -1,14 +1,14 @@
 # RetroTV 游戏厅
 
-Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(SNES) / 街机**。使用 libretro 核心、自研 JNI 桥和 OpenGL ES 渲染，面向遥控器与游戏手柄操作。
+Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(SNES) / MD(Mega Drive) / 街机**。使用 libretro 核心、自研 JNI 桥和 OpenGL ES 渲染，面向遥控器与游戏手柄操作。
 
 > 许可：GPLv3（见 `LICENSE`，因链接 GPL 核心）。模拟器核心版权归各自作者所有。
 > 本应用**不内置任何商业 ROM**，资源库由使用者自行提供。请只使用你拥有合法授权的游戏文件（自有卡带 dump、自制 homebrew、公有领域游戏）。
 
 ## 当前功能
 
-- **海报墙游戏库**：遥控器方向键导航；按「全部 / GBA / GBC / FC / SFC / 街机」分类；JSON 资源库带 `cover` 时自动下载封面并展示，缺失时回退到彩色系统标签。
-- **模拟器**：5 个系统 / 5 个核心，按扩展名自动选择：
+- **海报墙游戏库**：遥控器方向键导航；按「全部 / GBA / GBC / FC / SFC / MD / 街机」分类；JSON 资源库带 `cover` 时自动下载封面并展示，缺失时回退到彩色系统标签。
+- **模拟器**：6 个系统 / 6 个核心，按扩展名自动选择：
 
   | 系统 | 核心 | 扩展名 |
   |---|---|---|
@@ -16,6 +16,7 @@ Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(
   | GBC / GB | Gambatte | `.gbc` / `.gb` |
   | FC (NES) | FCEUmm | `.nes` |
   | SFC (SNES) | Snes9x | `.sfc` / `.smc` |
+  | MD (Mega Drive / Genesis) | Genesis Plus GX | `.md` / `.gen` |
   | 街机（CPS1/CPS2/NeoGeo…） | FinalBurn Neo | `.zip` romset |
 
 - **手柄**：标准 HID 手柄按键与摇杆映射；设置页可把任意受支持的物理按键重映射到 libretro 虚拟按键，并可恢复默认；遥控器方向键 + OK 兜底。
@@ -24,6 +25,7 @@ Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(
 - **FPS 显示**：可开关，开启后在游戏画面右上角显示实时帧率。
 - **独立设置页**：资源库页只负责 JSON 扫描；缓存数量、手柄重映射、加速与 FPS 均在设置页；游戏中通过暂停菜单也能进入设置页，返回后立即生效。
 - **JSON 资源库**：填写索引地址后一键扫描，把游戏名称、系统和封面加入游戏库，**不下载 ROM**；扫描在应用级后台执行，封面并行下载，带进度显示，返回游戏厅后继续扫描且游戏总数实时更新。扫描结束会显示新增/更新/失败数量与封面下载数量，并逐条列出未加入游戏库的项目及原因。
+- **扫描线程数可配置**：设置页可调 1-16 个封面下载线程（默认 3）。线程数越高扫描越快，但电视 CPU 占用也越高；低配电视建议 1-2。写库阶段已改为批量落盘，扫描期间界面不再频繁刷新、焦点不会被抢走。
 - **按需加载**：点击游戏时才下载该 ROM；本地缓存数量可在设置页调整（1-200，默认 20），超过后按最近使用时间淘汰最早下载的游戏。
 - **仅 JSON 形式**：U 盘文件选择器、本地目录扫描和 ADB 导入入口已移除；升级时会自动备份并清理旧本地游戏。
 
@@ -48,7 +50,7 @@ Android TV / 电视盒子上的复古游戏前端：**GBA / GBC / FC(NES) / SFC(
 }
 ```
 
-- `system`：`gba` / `gbc` / `nes`（FC）/ `snes`（SFC）/ `arcade`（街机 `.zip` romset，NeoGeo 另需 `neogeo.zip` BIOS 放到应用 `files/system` 目录）。
+- `system`：`gba` / `gbc` / `nes`（FC）/ `snes`（SFC）/ `md`（Mega Drive，`.md` / `.gen`）/ `arcade`（街机 `.zip` romset，NeoGeo 另需 `neogeo.zip` BIOS 放到应用 `files/system` 目录）。
 - `url`、`cover` 支持相对地址（相对 index.json 所在目录）与绝对地址。
 - 索引本身支持 HTTP/HTTPS 地址或本机文件路径（如 `/sdcard/repo/index.json`）。
 - 静态服务器示例：`python -m http.server 8000 --bind 0.0.0.0`。
@@ -104,6 +106,9 @@ RetroTV/
 ├─ repo/                          # 示例资源库
 ├─ testroms/test.gba              # 按键变色测试 ROM
 ├─ tools/build_testrom.py         # 测试 ROM 生成脚本
-├─ tools/fetch_cores.py           # 下载 libretro 核心
+├─ tools/fetch_cores.py           # 下载 libretro 核心（含 MD）
+├─ tools/import_chinese_packs.py  # 中文合集导入、FC 标题+SHA-1 去重、重建索引与封面
+├─ tools/fetch_covers.py         # 从 libretro 缩略图库下载真实盒绘
+├─ tools/gen_title_covers.py     # 无盒绘的游戏生成中文标题封面兜底
 └─ tools/gen_assets.py            # banner / 图标生成脚本
 ```

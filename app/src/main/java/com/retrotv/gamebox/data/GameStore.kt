@@ -34,7 +34,7 @@ object GameStore {
     fun cachePathFor(c: Context, id: String, url: String, system: String = "gba"): File {
         val cleanId = id.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val ext = url.substringBefore('?').substringAfterLast('.', "").lowercase()
-            .takeIf { it in setOf("gba", "gbc", "gb", "zip", "nes", "sfc", "smc") }
+            .takeIf { it in setOf("gba", "gbc", "gb", "zip", "nes", "sfc", "smc", "md", "gen") }
             ?: system.lowercase()
         return File(cacheDir(c), "$cleanId.$ext")
     }
@@ -45,6 +45,7 @@ object GameStore {
         "zip" -> "arcade"
         "nes" -> "nes"
         "sfc", "smc" -> "snes"
+        "md", "gen" -> "md"
         else -> null
     }
 
@@ -54,6 +55,7 @@ object GameStore {
         "arcade" -> "街机"
         "nes", "fc" -> "FC"
         "snes", "sfc" -> "SFC"
+        "md", "genesis", "megadrive" -> "MD"
         else -> system.uppercase()
     }
 
@@ -141,6 +143,52 @@ object GameStore {
         list.add(0, g)
         save(c, list)
         return true
+    }
+
+    /**
+     * 批量写入资源库扫描结果：一次性加载 → 合并 → 一次性落盘。
+     * 逐条 add() 会对上千条记录反复读写整个 games.json，在低配电视上非常慢，
+     * 也是扫描期间界面卡顿、焦点被抢的主因。
+     * 返回 Pair(新增数, 更新数)。
+     */
+    @Synchronized fun addAll(c: Context, games: List<Game>): Pair<Int, Int> {
+        if (games.isEmpty()) return 0 to 0
+        val list = load(c)
+        val byId = HashMap<String, Int>()
+        val byPath = HashMap<String, Int>()
+        list.forEachIndexed { i, g ->
+            byId[g.id] = i
+            byPath[File(g.file).absolutePath] = i
+        }
+        var added = 0
+        var updated = 0
+        for (g in games) {
+            val path = File(g.file).absolutePath
+            val idx = byId[g.id] ?: byPath[path]
+            if (idx != null) {
+                val old = list[idx]
+                list[idx] = old.copy(
+                    title = g.title,
+                    system = g.system,
+                    source = g.source,
+                    size = g.size,
+                    file = g.file,
+                    url = g.url ?: old.url,
+                    cover = g.cover ?: old.cover
+                )
+                updated++
+            } else {
+                list.add(0, g)
+                added++
+                // 新的记录插到最前面，索引整体后移。
+                for (k in byId.keys) byId[k] = (byId[k] ?: 0) + 1
+                for (k in byPath.keys) byPath[k] = (byPath[k] ?: 0) + 1
+                byId[g.id] = 0
+                byPath[path] = 0
+            }
+        }
+        save(c, list)
+        return added to updated
     }
 
     /** Mark a game as recently played, used for cache eviction. */

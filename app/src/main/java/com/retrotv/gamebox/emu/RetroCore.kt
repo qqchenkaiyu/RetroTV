@@ -35,6 +35,7 @@ object RetroCore {
         "arcade" -> "libretro_fbneo.so"
         "nes", "fc" -> "libretro_fceumm.so"
         "snes", "sfc" -> "libretro_snes9x.so"
+        "md", "genesis", "megadrive" -> "libretro_genesis_plus_gx.so"
         else -> "libretro_mgba.so"
     }
 }

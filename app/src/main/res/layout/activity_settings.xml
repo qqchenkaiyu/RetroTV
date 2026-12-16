@@ -73,6 +73,63 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
+            android:text="资源库扫描"
+            android:textColor="#FFFFFF"
+            android:textSize="19sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="封面下载线程数："
+                android:textColor="#9FB0D0"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnScanThreadsDown"
+                style="@style/TvButton"
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:text="－" />
+
+            <TextView
+                android:id="@+id/tvScanThreads"
+                android:layout_width="56dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="3"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnScanThreadsUp"
+                style="@style/TvButton"
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="＋" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="线程数越高，扫描封面越快，但电视 CPU 占用也越高、界面可能卡顿。低配电视建议 1-2 台，高配可到 4-6 台。"
+            android:textColor="#7F8DAA"
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
             android:text="手柄与缓存"
             android:textColor="#FFFFFF"
             android:textSize="19sp"

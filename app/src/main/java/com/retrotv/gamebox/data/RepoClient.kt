@@ -192,7 +192,23 @@ object RepoClient {
                 tmp.copyTo(dest, overwrite = true)
                 tmp.delete()
             }
+            // 落盘后再次确认最终文件大小，避免留下 0 字节文件被当成已下载。
+            val finalSize = dest.length()
+            if (expectedSize > 0 && finalSize != expectedSize) {
+                dest.delete()
+                throw java.io.IOException("下载后大小不符（期望 $expectedSize，实际 $finalSize）")
+            }
+            android.util.Log.i(
+                "RetroTV",
+                "downloaded ok: ${dest.name} $finalSize bytes from $url"
+            )
             onProgress(100)
+        } catch (t: Throwable) {
+            android.util.Log.w(
+                "RetroTV",
+                "download failed: $url -> ${t.javaClass.simpleName}: ${t.message}"
+            )
+            throw t
         } finally {
             conn.disconnect()
         }

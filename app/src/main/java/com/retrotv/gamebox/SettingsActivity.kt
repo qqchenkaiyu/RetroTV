@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.retrotv.gamebox.data.GameStore
@@ -11,11 +12,13 @@ import com.retrotv.gamebox.data.GameStore
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var etCacheLimit: EditText
+    private lateinit var tvScanThreads: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_settings)
         etCacheLimit = findViewById(R.id.etCacheLimit)
+        tvScanThreads = findViewById(R.id.tvScanThreads)
         etCacheLimit.setText(GameStore.cacheLimit(this).toString())
 
         findViewById<Button>(R.id.btnSpeedToggle).setOnClickListener {
@@ -31,6 +34,14 @@ class SettingsActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnFpsToggle).setOnClickListener {
             EmulatorSettings.setShowFps(this, !EmulatorSettings.showFps(this))
+            render()
+        }
+        findViewById<Button>(R.id.btnScanThreadsDown).setOnClickListener {
+            EmulatorSettings.setScanThreads(this, EmulatorSettings.scanThreads(this) - 1)
+            render()
+        }
+        findViewById<Button>(R.id.btnScanThreadsUp).setOnClickListener {
+            EmulatorSettings.setScanThreads(this, EmulatorSettings.scanThreads(this) + 1)
             render()
         }
         findViewById<Button>(R.id.btnRemap).setOnClickListener {
@@ -68,5 +79,6 @@ class SettingsActivity : AppCompatActivity() {
             "加速倍率：${EmulatorSettings.formatSpeed(EmulatorSettings.speed(this))}"
         findViewById<Button>(R.id.btnFpsToggle).text =
             "FPS 显示：${if (EmulatorSettings.showFps(this)) "开" else "关"}"
+        tvScanThreads.text = EmulatorSettings.scanThreads(this).toString()
     }
 }
