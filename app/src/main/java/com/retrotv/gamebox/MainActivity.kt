@@ -621,14 +621,16 @@ class MainActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 14 }
+        ).apply { topMargin = (7 * resources.displayMetrics.density).toInt() }
     }
 
     /** 长按游戏磁贴：收藏 / 立即选图换封面 / 上报错图。 */
     private fun showGameMenuDialog(g: Game) {
         val restorePos = currentFocusedPosition()
-        var dialogRef: android.app.AlertDialog? = null
+        var dialogRef: android.app.Dialog? = null
         val fav = g.id in favoriteIds
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
 
         val title = TextView(this).apply {
             text = g.title
@@ -642,7 +644,7 @@ class MainActivity : AppCompatActivity() {
             text = "系统：${GameStore.systemLabel(g.system)}"
             textSize = 14f
             setTextColor(0xFF9FB0D0.toInt())
-            setPadding(0, 6, 0, 10)
+            setPadding(0, dp(3), 0, dp(6))
         }
         val btnFav = menuButton(if (fav) "★ 取消收藏" else "☆ 加入收藏") {
             dialogRef?.dismiss()
@@ -658,9 +660,11 @@ class MainActivity : AppCompatActivity() {
         }
         val btnCancel = menuButton("取消") { dialogRef?.dismiss() }
 
-        val wrap = LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 40, 48, 40)
+            isClickable = true // 消费卡片空白处点击，避免穿透到外层 scrim
+            setBackgroundResource(R.drawable.bg_dialog)
+            setPadding(dp(24), dp(20), dp(24), dp(20))
             addView(title)
             addView(sub)
             addView(btnFav)
@@ -668,20 +672,29 @@ class MainActivity : AppCompatActivity() {
             addView(btnReport)
             addView(btnCancel)
         }
-        val dialog = android.app.AlertDialog.Builder(this, R.style.DarkDialog)
-            .setView(wrap)
-            .create()
+        // 用全屏 Dialog + 居中卡片：部分设备（如坚果投影 Android 9）会把普通 wrap 内容对话框
+        // 的高度限制到半屏，导致「上报封面有误 / 取消」按钮被裁掉。
+        val scrim = FrameLayout(this).apply {
+            addView(card, FrameLayout.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.48).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            ))
+        }
+        val dialog = android.app.Dialog(this, R.style.DarkDialog)
         dialogRef = dialog
+        dialog.setContentView(scrim)
+        scrim.setOnClickListener { dialogRef?.dismiss() }
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.setOnShowListener {
+            dialog.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             // 触摸长按打开时仍处于 touch mode，必须让按钮支持在 touch mode 下拿焦点，
             // 否则第一次按 OK 只会落焦、不触发点击。
             btnFav.isFocusableInTouchMode = true
             btnFav.requestFocus()
-            dialog.window?.setLayout(
-                (resources.displayMetrics.widthPixels * 0.48).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
         }
         dialog.setOnDismissListener { restoreListFocus(restorePos) }
         dialog.show()
@@ -726,7 +739,8 @@ class MainActivity : AppCompatActivity() {
     ) {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
-        var dialogRef: android.app.AlertDialog? = null
+        val dm = resources.displayMetrics
+        var dialogRef: android.app.Dialog? = null
 
         val title = TextView(this).apply {
             text = "选择封面：${g.title}"
@@ -740,13 +754,19 @@ class MainActivity : AppCompatActivity() {
             text = "共 ${candidates.size} 张候选 · 方向键移动，按 OK 设为该游戏封面 · 返回键取消"
             textSize = 14f
             setTextColor(0xFF9FB0D0.toInt())
-            setPadding(0, dp(6), 0, dp(14))
+            setPadding(0, dp(3), 0, dp(8))
         }
 
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val columns = 3
-        var firstCell: View? = null
         val rows = (candidates.size + columns - 1) / columns
+        // 卡片高度受限（屏幕 90%），图片高度按可用空间自适应，ScrollView 兑底防溢出。
+        val maxCardH = (dm.heightPixels * 0.90).toInt()
+        val cardH = if (rows <= 1) dp(166 + 58 + 110) else maxCardH
+        val fixedDp = 166 + 10 * (rows - 1)
+        val imgH = (((cardH - dp(fixedDp)) / rows) - dp(58)).coerceIn(dp(44), dp(150))
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var firstCell: View? = null
         for (r in 0 until rows) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -776,7 +796,7 @@ class MainActivity : AppCompatActivity() {
                 val iv = ImageView(this).apply {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(150)
+                        imgH
                     )
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setBackgroundColor(0xFF0B0F1C.toInt())
@@ -788,7 +808,7 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(0xFFFFFFFF.toInt())
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
-                    setPadding(0, dp(6), 0, 0)
+                    setPadding(0, dp(3), 0, 0)
                 }
                 cell.addView(iv)
                 cell.addView(name)
@@ -804,7 +824,19 @@ class MainActivity : AppCompatActivity() {
             grid.addView(row, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = if (r == 0) 0 else dp(10) })
+            ).apply { topMargin = if (r == 0) 0 else dp(5) })
+        }
+
+        val scroll = android.widget.ScrollView(this).apply {
+            addView(grid, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
         }
 
         val cancel = Button(this).apply {
@@ -815,31 +847,41 @@ class MainActivity : AppCompatActivity() {
             isFocusable = true
             setOnClickListener { dialogRef?.dismiss() }
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(16) }
+            ).apply { topMargin = dp(10) }
         }
-        val wrap = LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 32, 36, 32)
+            isClickable = true
+            setBackgroundResource(R.drawable.bg_dialog)
+            setPadding(dp(20), dp(16), dp(20), dp(16))
             addView(title)
             addView(tip)
-            addView(grid)
+            addView(scroll)
             addView(cancel)
         }
-        val dialog = android.app.AlertDialog.Builder(this, R.style.DarkDialog)
-            .setView(wrap)
-            .create()
+        // 与游戏菜单一致：全屏 Dialog + 居中卡片，避开部分设备对 wrap 对话框的半屏高度限制。
+        val scrim = FrameLayout(this).apply {
+            addView(card, FrameLayout.LayoutParams(
+                (dm.widthPixels * 0.86).toInt(),
+                cardH,
+                Gravity.CENTER
+            ))
+        }
+        val dialog = android.app.Dialog(this, R.style.DarkDialog)
         dialogRef = dialog
+        dialog.setContentView(scrim)
+        scrim.setOnClickListener { dialogRef?.dismiss() }
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.setOnShowListener {
+            dialog.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             // 同上：触摸路径打开弹窗时先让首张候选可在 touch mode 下拿焦点。
             firstCell?.isFocusableInTouchMode = true
             firstCell?.requestFocus()
-            dialog.window?.setLayout(
-                (resources.displayMetrics.widthPixels * 0.86).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
         }
         dialog.setOnDismissListener { restoreListFocus(restorePos) }
         dialog.show()

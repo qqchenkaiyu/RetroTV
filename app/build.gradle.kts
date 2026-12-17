@@ -11,8 +11,8 @@ android {
         applicationId = "com.retrotv.gamebox"
         minSdk = 21
         targetSdk = 34
-        versionCode = 28
-        versionName = "0.5.4-mvp"
+        versionCode = 29
+        versionName = "0.5.5-mvp"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

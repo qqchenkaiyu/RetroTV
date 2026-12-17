@@ -2,7 +2,7 @@
 
 > 面向接手开发的人或 AI。读完这份文档即可继续开发新功能、编译、部署到真机。
 > 项目仓库：https://github.com/qqchenkaiyu/RetroTV （GPLv3，公开）
-> 最后更新：2026-12-17，对应版本 `0.5.4-mvp`（versionCode 28）。
+> 最后更新：2026-12-17，对应版本 `0.5.5-mvp`（versionCode 29）。
 
 ---
 
@@ -88,13 +88,16 @@ MSYS_NO_PATHCONV=1 adb -s 192.168.1.24:5555 push $APK /sdcard/RetroTV/RetroTV-0.
 
 ## 6. 安装到坚果投影（可直接装）
 
+> **注意**：投影仪是用户的日常使用设备，**不要拿它做开发调试/验证**（用户 2026-12-17 明确要求）；日常验证用 Android 模拟器或主机接口单测。下面命令仅在发版安装时使用。
+
 ```bash
 adb connect 192.168.1.16:5555
 adb -s 192.168.1.16:5555 install -r dist/RetroTV-0.3.6-mvp-armeabi-v7a.apk
 adb -s 192.168.1.16:5555 shell am start -n com.retrotv.gamebox/.MainActivity
 adb -s 192.168.1.16:5555 shell "dumpsys package com.retrotv.gamebox | grep versionName"   # 确认版本
 ```
-- 投影仪当前已装 **`0.5.4-mvp` release 版**（versionCode 28，`adb install -r` 成功）；0.3.7 时已扫描完 1893 个游戏（封面按需实时拉取）。
+- 投影仪当前已装 **`0.5.5-mvp` release 版**（versionCode 29，`adb install -r` 成功）；0.3.7 时已扫描完 1893 个游戏（封面按需实时拉取）。
+- 投影仪偶尔会弹出系统固件升级覆盖页「系统升级已就绪」（按钮「立即升级」FOCUSED、「关机时升级」），它会盖住 App 且 `dumpsys` 里 MainActivity 仍是 resumed；**按一次 `KEYCODE_BACK` 关掉它**（它会顺带退到桌面，再 `am start -n com.retrotv.gamebox/.MainActivity` 即可），**切勿点「立即升级」**。
 - 截屏验证（设备常休眠，先唤醒）：
   ```bash
   adb -s 192.168.1.16:5555 shell input keyevent KEYCODE_WAKEUP
@@ -139,12 +142,12 @@ gh api repos/qqchenkaiyu/RetroTV/git/refs/heads/main -X PATCH -f "sha=$COMMIT" -
 - 推完核对：`gh api repos/qqchenkaiyu/RetroTV/contents/<新文件>` 应能看到新文件。
 - 不要提交 `dist/`、`app/build/`、`jniLibs/`、`tmp_*` 截图等（`dist/`、`app/build/`、`jniLibs/` 已在 .gitignore；临时截图记得删）。
 
-## 8. 当前功能清单（截至 0.5.4-mvp）
+## 8. 当前功能清单（截至 0.5.5-mvp）
 
 - **海报墙**：RecyclerView 5 列网格；分类按钮 全部 / 收藏 / GBA / GBC / FC / SFC / MD / 街机；封面缺失回退彩色系统标签；焦点记忆。
 - **收藏（0.5.4 新增）**：磁贴封面左上角 ☆ 星标可直接点击收藏/取消（★ 金色 / ☆ 灰色，`focusable=false` 不抢遥控器焦点）；「收藏」分类过滤 `allGames.filter { it.id in favoriteIds }`，**混合显示各模拟器的收藏游戏**；收藏存独立 SharedPreferences `"favorites"/"ids"`（`data/Favorites.kt`），重新扫描资源库不丢；收藏分类空状态有专属提示文案。
-- **长按游戏菜单（0.5.4）**：长按磁贴弹出「游戏菜单」对话框：游戏标题 + 系统 +「☆ 加入收藏 / ★ 取消收藏」「换一张封面（立即选图）」「上报封面有误」「取消」；遥控器方向键 + OK 可用（触摸长按打开时首项设了 `isFocusableInTouchMode`，单次 OK 即可触发）；关闭后恢复列表焦点。
-- **立即选图（0.5.4 新增）**：游戏菜单 →「换一张封面（立即选图）」→ `RepoClient.fetchCoverCandidates`（裸 Socket POST，60s 超时）→ 3 列候选网格对话框（最多 6 张，后台 `RepoClient.fetchBytes` 拉缩略图，名称两行）→ 选定后 `RepoClient.chooseCover` 提交服务端覆盖封面 → `GameAdapter.invalidateCoverCache` 清本地缓存并删封面文件 → 重新拉新封面刷新磁贴 + Toast「封面已更换」；候选为空/获取失败/更换失败各有 Toast 提示。
+- **长按游戏菜单（0.5.4）**：长按磁贴弹出「游戏菜单」对话框：游戏标题 + 系统 +「☆ 加入收藏 / ★ 取消收藏」「换一张封面（立即选图）」「上报封面有误」「取消」；遥控器方向键 + OK 可用（触摸长按打开时首项设了 `isFocusableInTouchMode`，单次 OK 即可触发）；关闭后恢复列表焦点。0.5.5 起改为**全屏 `android.app.Dialog` + 居中卡片**（`android.app.Dialog(this, R.style.DarkDialog)` + `FrameLayout` scrim + `bg_dialog` 卡片，宽 0.48 屏），不再用 `AlertDialog`（见 §10 第 12 条）。
+- **立即选图（0.5.4 新增）**：游戏菜单 →「换一张封面（立即选图）」→ `RepoClient.fetchCoverCandidates`（裸 Socket POST，60s 超时）→ 3 列候选网格对话框（最多 6 张，后台 `RepoClient.fetchBytes` 拉缩略图，名称两行）→ 选定后 `RepoClient.chooseCover` 提交服务端覆盖封面 → `GameAdapter.invalidateCoverCache` 清本地缓存并删封面文件 → 重新拉新封面刷新磁贴 + Toast「封面已更换」；候选为空/获取失败/更换失败各有 Toast 提示。0.5.5 起候选对话框同样是全屏 Dialog + 居中卡片（宽 0.86 屏、高 ≤90% 屏），网格放 `android.widget.ScrollView`、图片高度按可用空间自适应、取消按钮固定底部。
 - **首字母搜索（0.3.6 新增）**：标题栏搜索框，输入中文拼音首字母实时过滤，每多一个字母结果更少（实测 1893 个里 `K`→765、`KD`→123、`KDYG`→67）。
   - 输入：遥控器数字键 T9（`2=ABC` … `9=WXYZ`）、实体键盘 A-Z、中文直接输入；自绘对话框，**不弹系统软键盘**。
   - 匹配优先级：连续首字母（`Pinyin.matchesCompact`）→ 首字母子序列（`matchesSubsequence`）→ 中文包含（`matchesChinese`）。
@@ -200,7 +203,7 @@ tools/                             # fetch_cores / fetch_covers / fetch_covers2 
 4. **街机**：FBNeo 需要对应 romset 和 `neogeo.zip` BIOS（放应用 `files/system`），资源库里目前没有街机游戏。
 5. **MD 的 `.bin/.cue`**：Sega CD 类格式在导入时被跳过（记录在 `D:\RetroTV-Library\skipped.txt`）。
 6. 本机资源服务器（端口 8000）现由 `tools/serve_library.py` 常驻（不再是 `python -m http.server`），日志在 `tools/serve_library.out.log` / `.err.log`；电脑重启或脚本停了就 404/拒绝连接，电视/投影扫描前先确认它活着。
-7. 投影仪已装 **`0.5.4-mvp`**（versionCode 28，含收藏分类、长按游戏菜单、立即选图与错图上报）。电视上次在线时装的是 `0.3.5-mvp`，后续版本尚未推送到电视，电视在线后按 §5 流程推送（只传不装）。
+7. 投影仪已装 **`0.5.5-mvp`**（versionCode 29，含收藏分类、长按游戏菜单、立即选图与错图上报、全屏弹窗修复）。电视上次在线时装的是 `0.3.5-mvp`，后续版本尚未推送到电视，电视在线后按 §5 流程推送（只传不装）。
 8. 本机用 Qoder/沙箱终端跑 gradle 时，CMake/ninja 子进程会因沙箱写限制假报 `C++ build system [build] failed`；需以完整权限 + `--no-daemon` 执行（手动跑 ninja 会显示 no work to do，具迷惑性）。
 9. **Android 模拟器验证环境（AVD Medium_Phone_API_35，android-35 google_apis_playstore x86_64）**：
    - 默认 2G RAM + `-gpu swiftshader_indirect`（纯软件渲染 1080x2400@420）+ Play 商店后台，会导致内存吃满/swap 抖动/load 20+，安装和操作极慢甚至 ANR。
@@ -211,6 +214,7 @@ tools/                             # fetch_cores / fetch_covers / fetch_covers2 
    - 模拟器可当第二台验证设备，但真机（坚果投影 1920x1080@320dpi Android 9，冷启动约 1.3s，已授权 adb）更流畅；纯逻辑/接口用主机直连 `127.0.0.1:8000` 做 HTTP 单测最快。
 10. **焦点坑（0.5.4 已修）**：`rv.findFocus()` 可能返回 `RecyclerView` 自身，此时 `getChildViewHolder` 抛 `IllegalArgumentException: View ... is not a direct child of ...RecyclerView`；`currentFocusedPosition()` 已改为沿 parent 找到 `rv` 的直接子项再取 ViewHolder，`restoreListFocus(position<0)` 直接返回。触摸长按打开对话框后系统处于 touch mode，首项需 `isFocusableInTouchMode = true` 才能在 onShow 里成功拿焦点，否则第一次按 OK 只落焦不触发点击。
 11. **本机命令执行约定（2026-12-17 起）**：优先用 **Git Bash**（`C:\Program Files\Git\bin\bash.exe`，bash 5.2；git/adb/python/gh 均在 PATH，gradle 仍需上面的绝对路径）写 `.sh` 脚本再执行，避免 PowerShell 5 的二进制重定向损坏 PNG、管道给 python 按 GBK 乱码、`&&` 不可用、引号解析等坑。Git Bash 下注意：`adb shell` 传 `/sdcard/...` 要加 `MSYS_NO_PATHCONV=1`；bash 里 `?` 同样是单字符 glob，**不要用模式匹配去筛 `git status` 输出再删除**（应解析 porcelain 前两列是否为 `??`，或先 `git clean -nd` / `git rm --cached` 预览，或显式列路径）；输出 UTF-8 中文加 `export PYTHONIOENCODING=utf-8` + `python -X utf8`。
+12. **投影上对话框被裁（0.5.5 已修）**：坚果投影 Android 9（1920x1080@320dpi）把 `AlertDialog` wrap 内容的高度压到约半屏（~525px），长按游戏菜单底部「上报封面有误」「取消」被裁掉、候选网格两行也被裁。修复：两个对话框都改为全屏 `android.app.Dialog(this, R.style.DarkDialog)`（`window.setLayout(MATCH_PARENT, MATCH_PARENT)` + 透明窗口背景）+ `FrameLayout` scrim（点击空白 dismiss）+ 居中卡片 `LinearLayout`（`R.drawable.bg_dialog`，`isClickable=true` 吃点击，宽 0.48 / 0.86 屏）；候选网格放入 `ScrollView`（weight 1）+ 图片高度按可用空间动态计算 `coerceIn(dp(44), dp(150))`。`menuButton`/标题/间距等尺寸统一用 `dp(v)`。2026-12-17 已在投影上实测菜单/候选弹窗完整显示、按钮不再被裁，用户反馈使用正常；当时用 `adb shell input keyevent KEYCODE_BACK` 注入返回键未能关闭全屏 Dialog（疑似 adb 注入路径问题，用户实际遥控器操作正常），如后续有反馈再排查。
 
 ## 11. 常用排查速查
 
