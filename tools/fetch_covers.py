@@ -93,6 +93,12 @@ def translate(s):
     return s
 
 
+def cover_path(g):
+    """封面目标路径：优先用 index.json 里的 cover 字段（中文游戏名命名），兼容旧的 id 命名。"""
+    rel = g.get("cover") or f"covers/{g['id']}.png"
+    return os.path.join(LIBRARY, urllib.parse.unquote(rel.replace("/", os.sep)))
+
+
 def candidate_keys(title):
     """
     从原始标题生成若干匹配候选，按优先级排列。
@@ -192,7 +198,7 @@ def main():
     else:
         target = []
         for g in doc["games"]:
-            out = os.path.join(covers_dir, g["id"] + ".png")
+            out = cover_path(g)
             if not os.path.exists(out):
                 target.append(g)
 
@@ -241,7 +247,8 @@ def main():
             data = base64.b64decode("".join(b64.splitlines()))
             img = Image.open(io.BytesIO(data)).convert("RGB")
             img = img.resize((200, 120), Image.LANCZOS)
-            out = os.path.join(covers_dir, g["id"] + ".png")
+            out = cover_path(g)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
             img.save(out, "PNG", optimize=True)
             matched.append((g.get("title", ""), best_name))
         except Exception as e:  # noqa: BLE001

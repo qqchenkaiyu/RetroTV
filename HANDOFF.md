@@ -2,7 +2,7 @@
 
 > 面向接手开发的人或 AI。读完这份文档即可继续开发新功能、编译、部署到真机。
 > 项目仓库：https://github.com/qqchenkaiyu/RetroTV （GPLv3，公开）
-> 最后更新：2026-12-17，对应版本 `0.3.6-mvp`（versionCode 10），远端 main 提交 `dcd4559`。
+> 最后更新：2026-12-17，对应版本 `0.5.2-mvp`（versionCode 26）。
 
 ---
 
@@ -40,15 +40,16 @@ adb devices                      # 两台都在列表里
 ## 3. 静态资源服务器（端口 8000）
 
 - 端口：**8000**，绑定 `0.0.0.0`，目录 `D:\RetroTV-Library`。
-- 启动：双击 `D:\RetroTV-Library\start_server.bat`，或：
+- 启动（用 `tools/serve_library.py`，支持 HTTP/1.1 keep-alive、gzip 和错图上报接口）：
   ```bash
-  cd /d/RetroTV-Library && python -m http.server 8000 --bind 0.0.0.0
+  python tools/serve_library.py --dir D:\RetroTV-Library --port 8000 --bind 0.0.0.0
   ```
+- 错图上报：App 长按海报磁贴 →「封面有误？」→「上报错图」，POST `/report_cover`，服务端把 JSON 行追加到 `D:\RetroTV-Library\reports\cover_reports.jsonl`（字段 time/ip/id/title/system/cover/reason/note）。
 - 资源库地址（应用内「资源库」页默认值就是它，`LibraryActivity.DEFAULT_REPO_URL`）：
   `http://192.168.1.3:8000/index.json`
 - 验证：`curl -s -o /dev/null -w "%{http_code}\n" http://192.168.1.3:8000/index.json` 返回 200。
-- 当前索引：**1893 个游戏** —— `fc 958`、`gba 458`、`nes 128`、`sfc 124`、`gbc 114`、`md 111`；封面 1893 张（227 张真实盒绘 + 其余中文标题封面）。`index.json` 里的 `url` 字段已百分号编码，**拼接时不要再 encode 一次**。
-- 封面来源与重生成：`tools/fetch_covers.py`（从 libretro 缩略图库下真实盒绘，经 `gh api`，本机直连 raw.githubusercontent / git clone 会 TLS 失败）、`tools/gen_title_covers.py`（没匹配到的生成中文标题封面）、`tools/import_chinese_packs.py`（三个中文合集 zip 导入 + FC 去重 + 重建索引与封面）。
+- 当前索引：**1893 个游戏** —— `fc 958`、`gba 458`、`nes 128`、`sfc 124`、`gbc 114`、`md 111`；封面 **按中文游戏名命名**（1893 个游戏共用 1746 张图，同系统内清洗后同名的版本包复用同一文件），存在 `covers_legacy/` 的是旧 id 命名备份，改名前的索引备份在 `index_before_rename.json`。`index.json` 里的 `url`/`cover` 字段已百分号编码，**拼接时不要再 encode 一次**。
+- 封面来源与维护：`tools/rename_covers.py`（id 命名 → 中文游戏名命名 + 同名合并，支持 --apply）；`tools/fetch_covers.py`（从 libretro 缩略图库下真实盒绘，经 `gh api`，现按 index 的 cover 路径写文件）；`tools/gen_title_covers.py`（没匹配到的生成中文标题封面，同样读 cover 路径）；`tools/import_chinese_packs.py`（三个中文合集 zip 导入 + FC 去重 + 重建索引与封面）。
 
 ## 4. 构建
 
@@ -77,7 +78,7 @@ MSYS_NO_PATHCONV=1 adb -s 192.168.1.24:5555 shell "mkdir -p /sdcard/RetroTV"
 MSYS_NO_PATHCONV=1 adb -s 192.168.1.24:5555 push $APK /sdcard/RetroTV/RetroTV-0.3.6-mvp-armeabi-v7a.apk
 ```
 - 然后告诉用户：在电视上打开 `/sdcard/Download/` 或 `/sdcard/RetroTV/` 点 APK 覆盖安装（**不要执行 `adb install`**）。
-- 电视当前已装 `0.3.5-mvp`（versionCode 9），`0.3.6-mvp` 已传到 `/sdcard/Download/` 和 `/sdcard/RetroTV/`，等用户自己装。
+- 电视上次在线时装的是 `0.3.5-mvp`；`0.3.7-mvp` 尚未推送（推送时把命令里的 APK 换成 `dist/RetroTV-0.3.7-mvp-armeabi-v7a.apk`）。
 
 ## 6. 安装到坚果投影（可直接装）
 
@@ -87,7 +88,7 @@ adb -s 192.168.1.16:5555 install -r dist/RetroTV-0.3.6-mvp-armeabi-v7a.apk
 adb -s 192.168.1.16:5555 shell am start -n com.retrotv.gamebox/.MainActivity
 adb -s 192.168.1.16:5555 shell "dumpsys package com.retrotv.gamebox | grep versionName"   # 确认版本
 ```
-- 投影仪当前已装 **`0.3.6-mvp` release 版**（`adb install -r` 成功），并已扫描完 1893 个游戏。
+- 投影仪当前已装 **`0.5.2-mvp` release 版**（versionCode 26，`adb install -r` 成功）；0.3.7 时已扫描完 1893 个游戏（封面按需实时拉取）。
 - 截屏验证（设备常休眠，先唤醒）：
   ```bash
   adb -s 192.168.1.16:5555 shell input keyevent KEYCODE_WAKEUP
@@ -141,13 +142,15 @@ gh api repos/qqchenkaiyu/RetroTV/git/refs/heads/main -X PATCH -f "sha=$COMMIT" -
   - 键位：对话框内 返回 = 退格（字母删完才退出）、长按返回 = 清空；主界面长按返回 = 清空搜索；切分类自动清空搜索。
   - 注意：GBC 标题形如 `K 口袋妖怪-银[...]`（开头是排序用的单字母前缀），`Pinyin.stripTitle()` 会去掉它再算首字母。
   - 代码：`data/Pinyin.kt`、`MainActivity.kt`（`SearchInputView`、`showSearchDialog`、`filterBySearch`、`onSearchChanged` 120ms 防抖）。
+  - 系统软键盘（0.5.1 修复）：搜索输入框为原生 `EditText`（Gboard 拒绝自绘 `BaseInputConnection` 的 TextView），弹窗显示后延迟 `showSoftInput` 并加 `IME_FLAG_NO_FULLSCREEN | IME_FLAG_NO_EXTRACT_UI` 防横屏全屏提取；T9 与 BACK 退格逻辑保留。
+- **错图上报（0.5.2 新增）**：长按海报磁贴弹「封面有误？」深色对话框（`bg_dialog.xml`），确认后 `RepoClient.reportWrongCover` 以裸 Socket POST 到资源库服务 `/report_cover`，服务端落盘 `reports/cover_reports.jsonl`，App Toast 反馈。
 - **模拟器**：6 核心自动选择（扩展名映射见 README）；GLSurfaceView 渲染 + AudioTrack 音频；Gambatte 失败自动回退 mGBA。
 - **手柄**：HID 按键/摇杆映射，设置页可重映射（`RemapActivity`、`InputMapper`）；遥控器兜底。
 - **存档**：SRAM 自动保存 `.srm`；3 个即时存档槽位（保存/读取/删除/显示时间）。
 - **加速**：1x / 1.5x / 2x / 3x / 4x，音频同步；暂停菜单可临时开关。**没有连发**（手柄硬件自带）。
 - **FPS**：可开关，游戏右上角实时显示。
-- **独立设置页** `SettingsActivity`：缓存数量（1-200，默认 20）、手柄重映射入口、加速、FPS、**扫描线程数（1-16，默认 3）**；游戏暂停菜单可直接进入设置。
-- **JSON 资源库扫描** `RepoScanManager`：应用级后台，按配置线程数并行下封面（线程 MIN_PRIORITY），批量写库 `GameStore.addAll`，进度节流 500ms，结束显示新增/更新/失败/封面数/写库耗时和失败原因。
+- **独立设置页** `SettingsActivity`：缓存数量（1-200，默认 20）、手柄重映射入口、加速、FPS、**封面实时拉取线程数（1-16，默认 3，键名仍为 `scan_threads`）**；游戏暂停菜单可直接进入设置。
+- **JSON 资源库扫描** `RepoScanManager`：应用级后台，**只拉索引写库，不再批量下载封面**（1893 项扫描写库约 1s）；封面改由 `GameAdapter` 在海报墙显示时**实时拉取**（线程数沿用设置页配置，MIN_PRIORITY，下完落盘 `files/covers/<id>.png` 并 notifyItemChanged 回填，下次翻页直接用缓存；旧版本已下载的封面文件按 id 命名可直接复用不重下）；批量写库 `GameStore.addAll`，进度节流 500ms，结束显示新增/更新/失败/已缓存封面数和失败原因。`Game` 新增 `coverUrl` 字段（持久化在 games.json）。
 - **按需下载**：点游戏才下单个 ROM，落盘后按 `Content-Length` 二次校验；`exists() && length() > 0` 才算已缓存（修过 0 字节残留导致 GBC 报 `ROM is missing or too small` 的 bug）；LRU 淘汰。
 
 ## 9. 代码导航
@@ -171,7 +174,7 @@ app/src/main/
 │  └─ ui/GameAdapter.kt            # 海报墙适配器
 ├─ assets/pinyin_initials.txt      # 拼音词表（3768 行，入库）
 └─ res/                            # 布局、主题、drawable（bg_search.xml 等）
-tools/                             # fetch_cores / fetch_covers / gen_title_covers / gen_pinyin_initials / import_chinese_packs / gen_assets / build_testrom
+tools/                             # fetch_cores / fetch_covers / fetch_covers2 / rename_covers / gen_title_covers / gen_pinyin_initials / import_chinese_packs / gen_assets / build_testrom / serve_library
 ```
 - 应用日志：`Log.i/w("RetroTV", ...)`、核心日志 tag `RetroCore`；`adb -s <设备> logcat -d -t 300 | grep -iE "RetroTV|RetroCore|AndroidRuntime"`。
 - 配置键（`EmulatorSettings`）：`fastForward`、`speed`、`showFps`、`scan_threads`。
@@ -179,13 +182,14 @@ tools/                             # fetch_cores / fetch_covers / gen_title_cove
 
 ## 10. 已知问题 / 待办
 
-1. **搜索对话框焦点**：投影仪上用 `adb input tap` 点标题栏搜索框后，焦点偶尔落到列表第一项或「资源库」按钮上（D-pad 导航时正常）。如果用户反馈「点搜索框没反应」，可考虑给 `searchBox` 加 `nextFocus*` 或让 `MainActivity` 收到某个遥控器键时直接打开搜索。另外弹窗打开时不会自动弹出系统键盘（有意为之）。
+1. **搜索对话框焦点**：投影仪上用 `adb input tap` 点标题栏搜索框后，焦点偶尔落到列表第一项或「资源库」按钮上（D-pad 导航时正常）。如果用户反馈「点搜索框没反应」，可考虑给 `searchBox` 加 `nextFocus*` 或让 `MainActivity` 收到某个遥控器键时直接打开搜索。弹窗打开后会自动弹出系统软键盘（0.5.1 起）。
 2. **搜索输入用 T9 数字键**：多个字母共用一个数字键（2=ABC），目前是「按一下出第一个字母」，同键多字母只能靠实体键盘/外接输入法；如需「连按切换字母」可增强 `SearchInputView.onKeyDown`。
 3. **封面**：1666 张是脚本生成的中文标题封面（非真实盒绘），未匹配清单在 `D:\RetroTV-Library\covers_unmatched.txt`，可重跑 `tools/fetch_covers.py --retry` 或换源。
 4. **街机**：FBNeo 需要对应 romset 和 `neogeo.zip` BIOS（放应用 `files/system`），资源库里目前没有街机游戏。
 5. **MD 的 `.bin/.cue`**：Sega CD 类格式在导入时被跳过（记录在 `D:\RetroTV-Library\skipped.txt`）。
 6. 本机静态服务器（端口 8000）是前台 `python -m http.server`，关掉终端就停；电视/投影扫描前先确认它活着。
-7. 电视端已装 `0.3.5-mvp`，**`0.3.6-mvp`（含搜索）已推送到电视但用户尚未安装**。
+7. 投影仪已装 **`0.5.2-mvp`**（versionCode 26，含搜索软键盘修复与错图上报）。电视上次在线时装的是 `0.3.5-mvp`，后续版本尚未推送到电视，电视在线后按 §5 流程推送（只传不装）。
+8. 本机用 Qoder/沙箱终端跑 gradle 时，CMake/ninja 子进程会因沙箱写限制假报 `C++ build system [build] failed`；需以完整权限 + `--no-daemon` 执行（手动跑 ninja 会显示 no work to do，具迷惑性）。
 
 ## 11. 常用排查速查
 

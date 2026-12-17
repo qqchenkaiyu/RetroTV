@@ -14,6 +14,7 @@ import json
 import os
 import random
 import re
+import urllib.parse
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -158,7 +159,8 @@ def main():
 
     targets = []
     for g in doc["games"]:
-        out = os.path.join(covers, g["id"] + ".png")
+        rel = g.get("cover") or f"covers/{g['id']}.png"
+        out = os.path.join(LIBRARY, urllib.parse.unquote(rel.replace("/", os.sep)))
         if args.all or g["title"] in unm or not os.path.exists(out):
             targets.append((g, out))
 

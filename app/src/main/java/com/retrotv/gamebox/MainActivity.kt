@@ -10,9 +10,8 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.BaseInputConnection
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.FrameLayout
@@ -117,7 +116,11 @@ class MainActivity : AppCompatActivity() {
 
         rv.layoutManager = GridLayoutManager(this, 5)
         rv.setHasFixedSize(true)
-        adapter = GameAdapter(games) { startGame(it) }
+        adapter = GameAdapter(
+            games,
+            onClick = { startGame(it) },
+            onLongClick = { showCoverReportDialog(it) }
+        )
         rv.adapter = adapter
 
         btnLibrary.setOnClickListener {
@@ -251,69 +254,83 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 自绘的搜索输入框（不依赖系统输入法）：电视/投影上没有软键盘，
-     * 遥控器数字键 2~9 按手机 T9 映射成字母（2=ABC … 9=WXYZ），
-     * 外接实体键盘/手柄的 A~Z 直接输入，返回键退格，长按返回清空。
+     * 搜索输入框：用真正的 EditText 承接系统输入法（Gboard 等），同时保留遥控器
+     * 数字键 2~9 的 T9 映射（2=ABC … 9=WXYZ）和外接键盘 A~Z 直输，
+     * 返回键退格，长按返回清空。
+     *
+     * 不要再用「TextView + 自绘 BaseInputConnection」：实测 Gboard 会拒绝为非 EditText
+     * 的自定义编辑器弹键盘（ImeTracker: onFailed at PHASE_IME_ON_SHOW_SOFT_INPUT_TRUE），
+     * 改用 EditText 走原生输入连接才能正常弹出并支持中文组词上屏。
      */
-    private inner class SearchInputView : TextView(this@MainActivity) {
+    private inner class SearchInputView : android.widget.EditText(this@MainActivity) {
+        private var syncing = false
+
         init {
             setTextColor(0xFFFFC857.toInt())
+            setHintTextColor(0xFF8A98B8.toInt())
+            hint = "输入拼音首字母或中文（如 KD）"
             textSize = 34f
             gravity = Gravity.CENTER_VERTICAL
             setPadding(40, 24, 40, 24)
             setBackgroundResource(R.drawable.bg_search_input)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            // 横屏下不关掉全屏候选页，Gboard 会把整个屏幕接管成全屏输入页（隐藏对话框）。
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+                EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             isFocusable = true
             isFocusableInTouchMode = true
-        }
-
-        override fun onCheckIsTextEditor(): Boolean = true
-
-        override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-            outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            outAttrs.imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
-            return object : BaseInputConnection(this@SearchInputView, false) {
-                override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-                    val t = text?.toString() ?: ""
-                    val letters = t.filter { it in 'a'..'z' || it in 'A'..'Z' }.uppercase()
-                    if (letters.isNotEmpty()) {
-                        chineseQuery = ""
-                        searchQuery += letters
-                        refresh()
-                        return true
-                    }
-                    // 直接输入中文（外接键盘或中文输入法）：按中文关键字搜。
-                    val cn = t.filter { it in '\u4E00'..'\u9FFF' }
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    if (syncing) return
+                    val raw = s?.toString() ?: ""
+                    val cn = raw.filter { it in '\u4E00'..'\u9FFF' }
                     if (cn.isNotEmpty()) {
+                        // 直接输入中文（中文输入法上屏或外接键盘）：按中文关键字搜。
                         chineseQuery = cn
                         searchQuery = cn
-                        refresh()
-                        return true
+                    } else {
+                        chineseQuery = ""
+                        searchQuery = raw.filter { it in 'a'..'z' || it in 'A'..'Z' }.uppercase()
                     }
-                    if (t.isNotEmpty()) {
-                        Toast.makeText(
-                            this@MainActivity,
-                            "请输入拼音首字母（如 KD = 口袋妖怪），或直接输入中文",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    return true
+                    onSearchChanged(searchQuery)
                 }
-
-                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-                    var n = beforeLength
-                    while (n > 0 && searchQuery.isNotEmpty()) {
-                        searchQuery = searchQuery.dropLast(1)
-                        n--
-                    }
-                    refresh()
-                    return true
-                }
-            }
+            })
         }
 
-        private fun refresh() {
-            text = searchQuery.ifEmpty { "输入拼音首字母（2=ABC … 9=WXYZ）" }
+        /** 用代码改写框内文字（不经 TextWatcher 回灌，避免冲掉输入法组词状态）。 */
+        fun setQuery(q: String) {
+            syncing = true
+            setText(q)
+            setSelection(q.length)
+            syncing = false
+        }
+
+        private fun appendLetter(letter: String) {
+            chineseQuery = ""
+            searchQuery += letter
+            setQuery(searchQuery)
             onSearchChanged(searchQuery)
+        }
+
+        private fun backspace() {
+            if (chineseQuery.isNotEmpty()) {
+                chineseQuery = chineseQuery.dropLast(1)
+                searchQuery = chineseQuery
+            } else {
+                searchQuery = searchQuery.dropLast(1)
+            }
+            setQuery(searchQuery)
+            onSearchChanged(searchQuery)
+        }
+
+        private fun clearQuery() {
+            chineseQuery = ""
+            searchQuery = ""
+            setQuery("")
+            onSearchChanged("")
         }
 
         private fun keyLetter(keyCode: Int): String? {
@@ -330,35 +347,23 @@ class MainActivity : AppCompatActivity() {
                     // 长按数字键不重复输入，避免 "777" 变一串 P
                     return true
                 }
-                chineseQuery = ""
-                searchQuery += letter
-                refresh()
+                appendLetter(letter)
                 return true
             }
             when (keyCode) {
-                // 电视遥控器没有独立退格键，这里同时接管 DEL 和 BACK（对话框里 BACK 先退格，
-                // 再按一次才关闭），符合"打错字母改一下"的直觉。
-                KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_FORWARD_DEL -> {
-                    if (searchQuery.isNotEmpty()) {
-                        searchQuery = searchQuery.dropLast(1)
-                        refresh()
-                    }
-                    return true
-                }
                 KeyEvent.KEYCODE_SPACE -> return true
+                // 电视遥控器没有独立退格键，这里接管 BACK（对话框里 BACK 先退格，
+                // 再按一次才关闭），符合"打错字母改一下"的直觉。
+                // DEL/软键盘退格交给 EditText 原生处理，TextWatcher 会同步搜索词。
                 KeyEvent.KEYCODE_BACK -> {
                     if (event != null && event.isLongPress) {
                         // 长按返回：清空搜索词
-                        if (searchQuery.isNotEmpty()) {
-                            searchQuery = ""
-                            refresh()
-                        }
+                        if (searchQuery.isNotEmpty()) clearQuery()
                         return true
                     }
                     // 短按返回：先退一个字母，字母用完才退出对话框
                     if (searchQuery.isNotEmpty()) {
-                        searchQuery = searchQuery.dropLast(1)
-                        refresh()
+                        backspace()
                         return true
                     }
                 }
@@ -368,10 +373,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onKeyLongPress(keyCode: Int, event: KeyEvent?): Boolean {
             if (keyCode == KeyEvent.KEYCODE_BACK) {
-                if (searchQuery.isNotEmpty()) {
-                    searchQuery = ""
-                    refresh()
-                }
+                if (searchQuery.isNotEmpty()) clearQuery()
                 return true
             }
             return super.onKeyLongPress(keyCode, event)
@@ -393,12 +395,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSearchDialog() {
         val input = SearchInputView()
-        input.text = searchQuery.ifEmpty { "输入拼音首字母（2=ABC … 9=WXYZ）" }
-        input.setTextColor(if (searchQuery.isEmpty()) 0xFF8A98B8.toInt() else 0xFFFFC857.toInt())
+        input.setQuery(searchQuery)
 
         val tip = TextView(this).apply {
-            text = "遥控器数字键：2=ABC 3=DEF 4=GHI 5=JKL 6=MNO 7=PQRS 8=TUV 9=WXYZ\n" +
-                "例：KD = 口袋妖怪 · 每多打一个字母，结果越少\n" +
+            text = "弹出系统键盘输入拼音首字母或中文（如 KD = 口袋妖怪），每多打一个字母结果更少\n" +
+                "遥控器没键盘时：数字键 2=ABC 3=DEF 4=GHI 5=JKL 6=MNO 7=PQRS 8=TUV 9=WXYZ\n" +
                 "返回键 退格 · 长按返回 清空 · 外接键盘可直接打字母"
             textSize = 14f
             setTextColor(0xFF9FB0D0.toInt())
@@ -434,10 +435,26 @@ class MainActivity : AppCompatActivity() {
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.setOnShowListener {
             input.requestFocus()
-            // 不弹系统输入法：电视/投影上没软键盘，弹了反而挡住列表
+            // 调起系统键盘：遥控器上没有字母/数字键，靠软键盘输入。
+            // 设备没安装任何输入法时弹不出来，下方 T9 逻辑仍可用作兜底。
+            // 注意：onShow 回调时对话框窗口还没拿到焦点，InputMethodManager 会把
+            // showSoftInput 当成 "view is not served" 直接忽略（logcat 可见），
+            // 键盘因此永远不弹；必须等输入连接建立后再请求，并补一次兜底重试。
             try {
-                (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
-                    .hideSoftInputFromWindow(input.windowToken, 0)
+                dialog.window?.setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                )
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                input.postDelayed({
+                    input.requestFocus()
+                    imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                    input.postDelayed({
+                        if (!imm.isActive(input)) {
+                            input.requestFocus()
+                            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                        }
+                    }, 350)
+                }, 250)
             } catch (_: Throwable) {
             }
             dialog.window?.setLayout(
@@ -474,6 +491,35 @@ class MainActivity : AppCompatActivity() {
         }
         gamepadStatusCached = if (names.isEmpty()) "未检测到手柄（可用遥控器）" else "手柄: " + names.joinToString(" / ")
         tvPad.text = gamepadStatusCached
+    }
+
+    /** 长按游戏磁贴：询问是否上报封面配错。 */
+    private fun showCoverReportDialog(g: Game) {
+        val tip = "游戏：${g.title}\n系统：${GameStore.systemLabel(g.system)}\n\n" +
+            "如果这张封面配错了（或缺失），可以上报给资源库，后续统一核对修正。"
+        val dialog = android.app.AlertDialog.Builder(this, R.style.DarkDialog)
+            .setTitle("封面有误？")
+            .setMessage(tip)
+            .setPositiveButton("上报错图") { _, _ -> submitCoverReport(g) }
+            .setNegativeButton("取消", null)
+            .create()
+        dialog.window?.setBackgroundDrawableResource(R.drawable.bg_dialog)
+        dialog.show()
+    }
+
+    private fun submitCoverReport(g: Game) {
+        val repoUrl = getSharedPreferences("cfg", MODE_PRIVATE).getString("repo_url", "").orEmpty()
+        Toast.makeText(this, "正在上报…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val ok = RepoClient.reportWrongCover(repoUrl, g)
+            runOnUiThread {
+                Toast.makeText(
+                    this,
+                    if (ok) "已上报，感谢反馈！" else "上报失败，请检查资源库服务是否在线",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }.start()
     }
 
     private fun startGame(g: Game) {

@@ -36,6 +36,11 @@ class SettingsActivity : AppCompatActivity() {
             EmulatorSettings.setShowFps(this, !EmulatorSettings.showFps(this))
             render()
         }
+        findViewById<Button>(R.id.btnSmoothToggle).setOnClickListener {
+            val next = (EmulatorSettings.smoothMode(this) + 1) % 3
+            EmulatorSettings.setSmoothMode(this, next)
+            render()
+        }
         findViewById<Button>(R.id.btnScanThreadsDown).setOnClickListener {
             EmulatorSettings.setScanThreads(this, EmulatorSettings.scanThreads(this) - 1)
             render()
@@ -79,6 +84,8 @@ class SettingsActivity : AppCompatActivity() {
             "加速倍率：${EmulatorSettings.formatSpeed(EmulatorSettings.speed(this))}"
         findViewById<Button>(R.id.btnFpsToggle).text =
             "FPS 显示：${if (EmulatorSettings.showFps(this)) "开" else "关"}"
+        findViewById<Button>(R.id.btnSmoothToggle).text =
+            "画面平滑：${EmulatorSettings.smoothLabel(EmulatorSettings.smoothMode(this))}"
         tvScanThreads.text = EmulatorSettings.scanThreads(this).toString()
     }
 }

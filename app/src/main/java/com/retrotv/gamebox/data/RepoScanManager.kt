@@ -1,13 +1,8 @@
 package com.retrotv.gamebox.data
 
 import android.content.Context
-import com.retrotv.gamebox.EmulatorSettings
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.ThreadFactory
-import java.util.concurrent.atomic.AtomicInteger
 
 /** App-scoped background repository scan; keeps running when activities change. */
 object RepoScanManager {
@@ -42,66 +37,29 @@ object RepoScanManager {
     fun start(context: Context, url: String) {
         if (state.running) return
         val app = context.applicationContext
-        val threads = EmulatorSettings.scanThreads(app)
         publish(State(true, 0, 0, "正在连接资源库…"))
         Thread {
             // 每项格式为「标题 — 原因」，最终展示在资源库页的详情区。
             val failures = mutableListOf<Pair<String, String>>()
-            val coverFailures = mutableListOf<String>()
             try {
                 val repo = RepoClient.fetchIndex(url)
                 failures.addAll(repo.skipped)
-                publish(State(true, 0, repo.games.size, "正在并行下载封面（$threads 线程）…"))
-
-                val covers = arrayOfNulls<File>(repo.games.size)
-                val latch = CountDownLatch(repo.games.size)
-                val pool = Executors.newFixedThreadPool(threads, ThreadFactory { r ->
-                    Thread(r, "retro-cover").apply { priority = Thread.MIN_PRIORITY }
-                })
-                for (i in repo.games.indices) {
-                    val game = repo.games[i]
-                    pool.execute {
-                        try {
-                            game.cover?.let { coverUrl ->
-                                val f = File(
-                                    GameStore.coversDir(app),
-                                    game.id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png"
-                                )
-                                if (RepoClient.downloadCover(coverUrl, f)) covers[i] = f
-                            }
-                        } catch (t: Throwable) {
-                            synchronized(coverFailures) {
-                                coverFailures.add("${game.title}（${t.message ?: "下载异常"}）")
-                            }
-                        } finally {
-                            latch.countDown()
-                        }
-                    }
-                }
-                latch.await()
-                pool.shutdown()
+                publish(State(true, 0, repo.games.size, "正在写入游戏库…"))
 
                 var added = 0
                 var updated = 0
+                var cachedCovers = 0
                 val writeStarted = System.currentTimeMillis()
                 val batch = ArrayList<Game>(repo.games.size)
                 for (i in repo.games.indices) {
                     val g = repo.games[i]
                     val cache = GameStore.cachePathFor(app, g.id, g.url, g.system)
+                    // 封面不在扫描期下载：只记录远程地址，海报墙显示时实时拉取并缓存。
                     val coverFile = File(
                         GameStore.coversDir(app),
                         g.id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png"
                     )
-                    val coverPath = when {
-                        covers[i]?.exists() == true -> covers[i]!!.absolutePath
-                        coverFile.exists() -> coverFile.absolutePath
-                        else -> {
-                            if (!g.cover.isNullOrBlank()) {
-                                synchronized(coverFailures) { coverFailures.add(g.title) }
-                            }
-                            null
-                        }
-                    }
+                    if (coverFile.exists() && coverFile.length() > 0) cachedCovers++
                     batch.add(
                         Game(
                             id = g.id,
@@ -110,8 +68,9 @@ object RepoScanManager {
                             file = cache.absolutePath,
                             source = repo.name,
                             size = g.size,
-                            cover = coverPath,
-                            url = g.url
+                            cover = if (coverFile.exists() && coverFile.length() > 0) coverFile.absolutePath else null,
+                            url = g.url,
+                            coverUrl = g.cover
                         )
                     )
                     // 写库阶段节流：最多每 500ms 通知一次 UI，避免频繁刷新抢走焦点。
@@ -159,17 +118,17 @@ object RepoScanManager {
                 }
 
                 GameStore.enforceCacheLimit(app, GameStore.cacheLimit(app))
-                val coverOk = repo.games.size - coverFailures.distinct().size
                 val message = "扫描完成：索引 ${repo.games.size + repo.skipped.size} 项，" +
                     "新增 $added / 更新 $updated / 失败 ${failures.size}；" +
-                    "封面 $coverOk/${repo.games.size}；写库耗时 ${writeCost / 1000.0}s"
+                    "封面已缓存 $cachedCovers/${repo.games.size}（其余显示时实时拉取）；" +
+                    "写库耗时 ${writeCost / 1000.0}s"
                 publish(
                     State(
                         false,
                         repo.games.size,
                         repo.games.size,
                         message,
-                        buildDetail(failures, coverFailures)
+                        buildDetail(failures)
                     )
                 )
             } catch (t: Throwable) {
@@ -189,20 +148,13 @@ object RepoScanManager {
 
     /** 只展示前 20 条，避免详情区域过长。 */
     private fun buildDetail(
-        failures: List<Pair<String, String>>,
-        coverFailures: List<String>
+        failures: List<Pair<String, String>>
     ): String {
         val lines = mutableListOf<String>()
         if (failures.isNotEmpty()) {
             lines.add("未加入游戏库（${failures.size} 个）：")
             failures.take(18).forEach { (title, reason) -> lines.add("· $title — $reason") }
             if (failures.size > 18) lines.add("… 另有 ${failures.size - 18} 个")
-        }
-        if (coverFailures.isNotEmpty()) {
-            lines.add("")
-            lines.add("封面下载失败（${coverFailures.size} 个）：")
-            lines.add("· " + coverFailures.distinct().take(8).joinToString("、"))
-            if (coverFailures.size > 8) lines.add("… 另有 ${coverFailures.size - 8} 个")
         }
         return lines.joinToString("\n")
     }

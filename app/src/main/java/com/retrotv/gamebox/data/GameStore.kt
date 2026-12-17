@@ -15,7 +15,9 @@ data class Game(
     val cover: String? = null,
     val addedAt: Long = System.currentTimeMillis(),
     val url: String? = null,
-    val lastUsed: Long = 0L
+    val lastUsed: Long = 0L,
+    /** 封面远程地址：扫描时只记录，海报墙显示时实时拉取并重试，落盘后直接复用。 */
+    val coverUrl: String? = null
 )
 
 object GameStore {
@@ -81,7 +83,8 @@ object GameStore {
                         cover = if (o.has("cover") && !o.isNull("cover")) o.optString("cover") else null,
                         addedAt = o.optLong("addedAt"),
                         url = if (o.has("url") && !o.isNull("url")) o.optString("url") else null,
-                        lastUsed = o.optLong("lastUsed")
+                        lastUsed = o.optLong("lastUsed"),
+                        coverUrl = if (o.has("coverUrl") && !o.isNull("coverUrl")) o.optString("coverUrl") else null
                     )
                 )
             }
@@ -107,6 +110,7 @@ object GameStore {
                     .put("file", g.file).put("source", g.source).put("size", g.size)
                     .put("cover", g.cover ?: JSONObject.NULL).put("addedAt", g.addedAt)
                     .put("url", g.url ?: JSONObject.NULL).put("lastUsed", g.lastUsed)
+                    .put("coverUrl", g.coverUrl ?: JSONObject.NULL)
             )
         }
         val target = indexFile(c)
@@ -135,7 +139,8 @@ object GameStore {
                 size = g.size,
                 file = g.file,
                 url = g.url ?: old.url,
-                cover = g.cover ?: old.cover
+                cover = g.cover ?: old.cover,
+                coverUrl = g.coverUrl ?: old.coverUrl
             )
             save(c, list)
             return false
@@ -174,7 +179,8 @@ object GameStore {
                     size = g.size,
                     file = g.file,
                     url = g.url ?: old.url,
-                    cover = g.cover ?: old.cover
+                    cover = g.cover ?: old.cover,
+                    coverUrl = g.coverUrl ?: old.coverUrl
                 )
                 updated++
             } else {

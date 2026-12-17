@@ -59,13 +59,21 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
                 android:text="FPS 显示：关" />
+
+            <Button
+                android:id="@+id/btnSmoothToggle"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:text="画面平滑：高清" />
         </LinearLayout>
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="加速会让游戏运行更快，音调同步升高；FPS 显示在游戏画面右上角。"
+            android:text="加速会让游戏运行更快，音调同步升高；FPS 显示在游戏画面右上角。\n画面平滑用于降低像素颗粒感：关＝原始硬像素，标准＝双线性柔化，高清＝scale2x 边缘增强＋柔化（推荐）。"
             android:textColor="#7F8DAA"
             android:textSize="13sp" />
 
@@ -122,7 +130,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="线程数越高，扫描封面越快，但电视 CPU 占用也越高、界面可能卡顿。低配电视建议 1-2 台，高配可到 4-6 台。"
+            android:text="海报墙翻页时实时拉取封面的并发数。已缓存的封面不会重复下载。低配电视建议 1-2，高配可到 4-6。"
             android:textColor="#7F8DAA"
             android:textSize="13sp" />
 

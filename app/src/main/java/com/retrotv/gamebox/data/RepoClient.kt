@@ -42,7 +42,35 @@ object RepoClient {
     private const val CONNECT_TIMEOUT = 10000
     private const val READ_TIMEOUT = 20000
 
+    init {
+        // 全局禁用 HttpURLConnection 的 keep-alive 连接池：
+        // 服务端重启/换进程后，池里残留的死连接会被复用，报
+        // "unexpected end of stream"（即使请求头带了 Connection: close 也拦不住池复用）。
+        // 关掉后每次请求新建连接，局域网/模拟器 NAT 场景下开销可忽略。
+        System.setProperty("http.keepAlive", "false")
+    }
+
     fun fetchIndex(indexUrl: String): Repo {
+        // 经模拟器 NAT / 不稳链路时，几百 KB 的索引偶发读流中途截断
+        // （unexpected end of stream / JSON 不完整）。服务端日志显示请求都 200，
+        // 纯粹是传输层抖动，多重试几次 + 逐次退避即可扛过坏窗口。
+        var last: Throwable? = null
+        for (attempt in 0 until 5) {
+            try {
+                return fetchIndexOnce(indexUrl)
+            } catch (t: Throwable) {
+                last = t
+                try {
+                    Thread.sleep(300L * (attempt + 1))
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
+        throw last ?: IllegalStateException("fetchIndex failed")
+    }
+
+    private fun fetchIndexOnce(indexUrl: String): Repo {
         val text = if (indexUrl.startsWith("http://", true) || indexUrl.startsWith("https://", true)) {
             httpGetText(indexUrl)
         } else {
@@ -130,16 +158,120 @@ object RepoClient {
     }
 
     private fun httpGetText(urlStr: String): String {
+        // 优先用原始 Socket + HTTP/1.0 读到 EOF：实测(nc)本机服务 10/10 稳定，
+        // 而 Android 内置的 OkHttp(HttpURLConnection) 对大 body 会随机报
+        // "unexpected end of stream"（冷启动首次也复现），故绕开它。
+        try {
+            if (urlStr.startsWith("http://", true)) {
+                return rawHttpGetText(urlStr)
+            }
+        } catch (_: Throwable) {
+            // 原始方式失败则回退到 HttpURLConnection。
+        }
         val conn = (URL(urlStr).openConnection() as HttpURLConnection)
         conn.connectTimeout = CONNECT_TIMEOUT
         conn.readTimeout = READ_TIMEOUT
         conn.instanceFollowRedirects = true
+        conn.setRequestProperty("Connection", "close")
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw java.io.IOException("HTTP $code")
             return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
             conn.disconnect()
+        }
+    }
+
+    /** 裸 Socket 发一个 HTTP/1.0 GET，读到连接关闭为止，返回响应体文本。 */
+    private fun rawHttpGetText(urlStr: String): String {
+        val text = String(rawHttpGet(urlStr), Charsets.UTF_8)
+        if (text.isBlank()) throw java.io.IOException("响应体为空")
+        return text
+    }
+
+    private fun rawHttpGet(urlStr: String): ByteArray = rawHttp("GET", urlStr, null, null)
+
+    /**
+     * 裸 Socket 发一个 HTTP/1.1 keep-alive 请求，按 Content-Length 精确读满 body 后
+     * 由客户端自己关连接，返回响应体字节（GET 已处理 gzip）。
+     *
+     * 不能用 HTTP/1.0 读到 EOF：实测模拟器 NAT 在服务端发完立即关连接时会随机
+     * 丢弃响应尾部 1~7 字节（nc 抓包得到 53999~54002 vs 完整 54003），PNG 末尾
+     * IEND 丢失或 JSON 截断。改成客户端读完 Content-Length 再关后 10/10 稳定完整。
+     * 同理也不走 HttpURLConnection：实测它对这服务的 body 读取必抛
+     * ProtocolException: unexpected end of stream。
+     */
+    private fun rawHttp(method: String, urlStr: String, body: ByteArray?, contentType: String?): ByteArray {
+        val u = URL(urlStr)
+        val host = u.host
+        val port = if (u.port > 0) u.port else 80
+        var path = u.file
+        if (path.isEmpty()) path = "/"
+        val sock = java.net.Socket()
+        sock.connect(java.net.InetSocketAddress(host, port), CONNECT_TIMEOUT)
+        sock.soTimeout = READ_TIMEOUT
+        try {
+            val req = buildString {
+                append("$method $path HTTP/1.1\r\n")
+                append("Host: $host")
+                if (port != 80) append(":$port")
+                append("\r\n")
+                if (body != null) {
+                    append("Content-Type: ").append(contentType ?: "application/json").append("\r\n")
+                    append("Content-Length: ").append(body.size).append("\r\n")
+                } else {
+                    append("Accept-Encoding: gzip\r\n")
+                }
+                append("Connection: keep-alive\r\n\r\n")
+            }
+            val out = sock.getOutputStream()
+            out.write(req.toByteArray(Charsets.UTF_8))
+            if (body != null) out.write(body)
+            out.flush()
+            val input = sock.getInputStream()
+            // 逐字节读到响应头结束标记 \r\n\r\n（只把头部当 ASCII 解码，body 直接走字节）。
+            val headerOut = java.io.ByteArrayOutputStream()
+            while (true) {
+                val b = input.read()
+                if (b < 0) throw java.io.IOException("响应头不完整")
+                headerOut.write(b)
+                val hb = headerOut.toByteArray()
+                val n = hb.size
+                if (n >= 4 && hb[n - 4] == 13.toByte() && hb[n - 3] == 10.toByte() &&
+                    hb[n - 2] == 13.toByte() && hb[n - 1] == 10.toByte()) break
+            }
+            val hb = headerOut.toByteArray()
+            val head = String(hb, 0, hb.size - 4, Charsets.US_ASCII)
+            if (!head.contains(" 200")) throw java.io.IOException("HTTP ${head.lineSequence().first()}")
+            val cl = Regex("content-length:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+                .find(head)?.groupValues?.get(1)?.toLongOrNull()
+            val bodyOut = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            if (cl != null) {
+                var remaining = cl
+                while (remaining > 0) {
+                    val want = minOf(buf.size.toLong(), remaining).toInt()
+                    val n = input.read(buf, 0, want)
+                    if (n < 0) throw java.io.IOException("响应体截断（期望 $cl 实际 ${bodyOut.size()}）")
+                    bodyOut.write(buf, 0, n)
+                    remaining -= n
+                }
+            } else {
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    bodyOut.write(buf, 0, n)
+                }
+            }
+            var body = bodyOut.toByteArray()
+            if (body.isEmpty()) throw java.io.IOException("响应体为空")
+            if (head.lowercase().contains("content-encoding: gzip")) {
+                body = java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(body))
+                    .use { it.readBytes() }
+            }
+            return body
+        } finally {
+            try { sock.close() } catch (_: Throwable) {}
         }
     }
 
@@ -150,6 +282,7 @@ object RepoClient {
         conn.connectTimeout = CONNECT_TIMEOUT
         conn.readTimeout = READ_TIMEOUT
         conn.instanceFollowRedirects = true
+        conn.setRequestProperty("Connection", "close")
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw java.io.IOException("HTTP $code")
@@ -214,21 +347,87 @@ object RepoClient {
         }
     }
 
+    /** 错图上报接口：POST 到资源库服务根目录下的 report_cover。 */
+    const val REPORT_PATH = "report_cover"
+
+    /**
+     * 上报封面配错（或缺失）。repoIndexUrl 传资源库 index 地址即可，取其所在目录作为服务根。
+     * 服务端追加记录到 reports/cover_reports.jsonl；返回是否上报成功。
+     */
+    fun reportWrongCover(repoIndexUrl: String, g: Game, note: String = ""): Boolean {
+        val coverUrl = g.coverUrl.orEmpty()
+        val base = when {
+            repoIndexUrl.startsWith("http://", true) || repoIndexUrl.startsWith("https://", true) ->
+                baseOf(repoIndexUrl)
+            coverUrl.startsWith("http://", true) || coverUrl.startsWith("https://", true) ->
+                baseOf(coverUrl)
+            else -> return false
+        }
+        val endpoint = if (base.endsWith("/")) base + REPORT_PATH else "$base/$REPORT_PATH"
+        val payload = JSONObject().apply {
+            put("id", g.id)
+            put("title", g.title)
+            put("system", g.system)
+            put("cover", coverUrl)
+            put("reason", "wrong_cover")
+            put("note", note)
+        }.toString()
+        return try {
+            if (endpoint.startsWith("http://", true)) {
+                val resp = String(
+                    rawHttp("POST", endpoint, payload.toByteArray(Charsets.UTF_8), "application/json"),
+                    Charsets.UTF_8
+                )
+                resp.contains("\"ok\": true") || resp.contains("\"ok\":true")
+            } else {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection)
+                conn.connectTimeout = CONNECT_TIMEOUT
+                conn.readTimeout = READ_TIMEOUT
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.setRequestProperty("Connection", "close")
+                try {
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    conn.responseCode in 200..299
+                } finally {
+                    conn.disconnect()
+                }
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("RetroTV", "report cover failed: ${g.id} -> ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
+    }
+
     fun downloadCover(url: String, dest: File): Boolean {
         return try {
             dest.parentFile?.mkdirs()
+            if (url.startsWith("http://", true)) {
+                // 封面同样绕开 OkHttp：实测 HttpURLConnection 对本服务响应 body 必抛
+                // ProtocolException: unexpected end of stream，导致重试 3 次全部失败。
+                val body = rawHttpGet(url)
+                dest.outputStream().use { it.write(body) }
+                return true
+            }
             val conn = (URL(url).openConnection() as HttpURLConnection)
             conn.connectTimeout = CONNECT_TIMEOUT
             conn.readTimeout = READ_TIMEOUT
             conn.instanceFollowRedirects = true
+            conn.setRequestProperty("Connection", "close")
             try {
-                if (conn.responseCode !in 200..299) return false
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    android.util.Log.w("RetroTV", "cover http $code: $url")
+                    return false
+                }
                 conn.inputStream.use { input -> dest.outputStream().use { input.copyTo(it) } }
                 true
             } finally {
                 conn.disconnect()
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            android.util.Log.w("RetroTV", "cover failed: $url -> ${t.javaClass.simpleName}: ${t.message}")
             false
         }
     }

@@ -47,6 +47,34 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             "void main(){ vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }"
         private const val FS = "precision mediump float; varying vec2 vUv; uniform sampler2D uTex;" +
             "void main(){ gl_FragColor = texture2D(uTex, vUv); }"
+        /**
+         * 高清增强：在片元着色器里做 scale2x（按像素画规律把斜线/边缘补齐），
+         * 再在像素内部做双线性过渡，消除非整数倍拉伸的颗粒/毛刺感。
+         * 纹理需为 GL_NEAREST，采样坐标全部手动对齐纹素中心。
+         */
+        private const val FS_SMOOTH =
+            "precision mediump float;" +
+            "varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uTexel;" +
+            "void main(){" +
+            "  vec2 pix = vUv / uTexel;" +
+            "  vec2 f = fract(pix);" +
+            "  vec2 c = (floor(pix) + 0.5) * uTexel;" +
+            "  vec4 E = texture2D(uTex, c);" +
+            "  vec4 A = texture2D(uTex, c - vec2(0.0, uTexel.y));" +
+            "  vec4 I = texture2D(uTex, c + vec2(0.0, uTexel.y));" +
+            "  vec4 D = texture2D(uTex, c - vec2(uTexel.x, 0.0));" +
+            "  vec4 F = texture2D(uTex, c + vec2(uTexel.x, 0.0));" +
+            "  vec4 e0 = E; vec4 e1 = E; vec4 e2 = E; vec4 e3 = E;" +
+            "  bool upDiff = distance(E, I) > 0.01;" +
+            "  bool dnDiff = distance(E, A) > 0.01;" +
+            "  if (distance(A, D) < 0.01 && upDiff) e0 = A;" +
+            "  if (distance(A, F) < 0.01 && upDiff) e1 = A;" +
+            "  if (distance(D, I) < 0.01 && dnDiff) e2 = I;" +
+            "  if (distance(F, I) < 0.01 && dnDiff) e3 = I;" +
+            "  vec4 top = mix(e0, e1, f.x);" +
+            "  vec4 bot = mix(e2, e3, f.x);" +
+            "  gl_FragColor = mix(top, bot, f.y);" +
+            "}"
     }
 
     private lateinit var glView: GLSurfaceView
@@ -65,14 +93,20 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
 
     // GL state (GL thread only)
     private var prog = 0
+    private var progSmooth = 0
+    private var uTexelLoc = 0
     private var aPos = 0
     private var aUv = 0
     private var uTex = 0
+    private var uTexSmooth = 0
     private var texId = 0
     private var texW = 0
     private var texH = 0
     private var glReady = false
     private var frameCount = 0
+
+    /** 画面平滑模式：0=关 1=双线性 2=高清（scale2x），volatile 供 GL 线程读取。 */
+    @Volatile private var smoothMode = 2
     private val verts = FloatArray(16)
     private val vertBuf: FloatBuffer = ByteBuffer.allocateDirect(16 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
 
@@ -100,6 +134,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         fastForward = EmulatorSettings.fastForward(this)
         speedMultiplier = EmulatorSettings.speed(this)
         showFps = EmulatorSettings.showFps(this)
+        smoothMode = EmulatorSettings.smoothMode(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
 
@@ -348,10 +383,13 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
-        prog = buildProgram()
+        prog = buildProgram(FS)
+        progSmooth = buildProgram(FS_SMOOTH)
         aPos = GLES20.glGetAttribLocation(prog, "aPos")
         aUv = GLES20.glGetAttribLocation(prog, "aUv")
         uTex = GLES20.glGetUniformLocation(prog, "uTex")
+        uTexSmooth = GLES20.glGetUniformLocation(progSmooth, "uTex")
+        uTexelLoc = GLES20.glGetUniformLocation(progSmooth, "uTexel")
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
         texId = ids[0]
@@ -360,9 +398,19 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        applySmoothFilter()
         texW = 0
         texH = 0
         glReady = true
+    }
+
+    /** 根据平滑模式切换纹理插值器（需在 GL 线程调用）。 */
+    private fun applySmoothFilter() {
+        if (texId == 0) return
+        val filter = if (smoothMode == 1) GLES20.GL_LINEAR else GLES20.GL_NEAREST
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, filter)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filter)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -425,10 +473,15 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         vertBuf.put(verts)
         vertBuf.position(0)
 
-        GLES20.glUseProgram(prog)
+        GLES20.glUseProgram(if (smoothMode == 2) progSmooth else prog)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        GLES20.glUniform1i(uTex, 0)
+        if (smoothMode == 2) {
+            GLES20.glUniform1i(uTexSmooth, 0)
+            GLES20.glUniform2f(uTexelLoc, 1f / w.toFloat(), 1f / hh.toFloat())
+        } else {
+            GLES20.glUniform1i(uTex, 0)
+        }
 
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glEnableVertexAttribArray(aUv)
@@ -442,12 +495,15 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         updateFps()
     }
 
-    private fun buildProgram(): Int {
+    private fun buildProgram(fsSrc: String): Int {
         val vs = compileShader(GLES20.GL_VERTEX_SHADER, VS)
-        val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, FS)
+        val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fsSrc)
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, vs)
         GLES20.glAttachShader(p, fs)
+        // 固定属性位置，两套程序共用同一份顶点/UV 缓冲。
+        GLES20.glBindAttribLocation(p, 0, "aPos")
+        GLES20.glBindAttribLocation(p, 1, "aUv")
         GLES20.glLinkProgram(p)
         val status = IntArray(1)
         GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, status, 0)
@@ -535,6 +591,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             "${if (fastForward) "关闭" else "开启"}加速（当前 ${EmulatorSettings.formatSpeed(speedMultiplier)}）",
             "加速倍率：${EmulatorSettings.formatSpeed(speedMultiplier)}（点击切换）",
             "FPS 显示：${if (showFps) "开" else "关"}（点击切换）",
+            "画面平滑：${EmulatorSettings.smoothLabel(smoothMode)}（点击切换）",
             "设置（缓存 / 手柄 / 加速 / FPS）",
             "保存即时存档",
             "读取即时存档",
@@ -550,15 +607,16 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
                     1 -> toggleFastForward()
                     2 -> cycleSpeed()
                     3 -> toggleFps()
-                    4 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    5 -> showSlotDialog("保存到哪个槽位") { saveState(it) }
-                    6 -> showSlotDialog("读取哪个槽位") { loadState(it) }
-                    7 -> showSlotDialog("删除哪个槽位") { deleteState(it) }
-                    8 -> {
+                    4 -> cycleSmoothMode()
+                    5 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    6 -> showSlotDialog("保存到哪个槽位") { saveState(it) }
+                    7 -> showSlotDialog("读取哪个槽位") { loadState(it) }
+                    8 -> showSlotDialog("删除哪个槽位") { deleteState(it) }
+                    9 -> {
                         saveSram(h)
                         toast("SRAM 已保存")
                     }
-                    9 -> finish()
+                    10 -> finish()
                 }
             }
             .setOnDismissListener {
@@ -589,6 +647,14 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         EmulatorSettings.setShowFps(this, showFps)
         applyFpsVisibility()
         toast("FPS 显示已${if (showFps) "开启" else "关闭"}")
+    }
+
+    /** 循环切换画面平滑：关 → 标准 → 高清，立即生效并持久化。 */
+    private fun cycleSmoothMode() {
+        smoothMode = (smoothMode + 1) % 3
+        EmulatorSettings.setSmoothMode(this, smoothMode)
+        glView.queueEvent { applySmoothFilter() }
+        toast("画面平滑：${EmulatorSettings.smoothLabel(smoothMode)}")
     }
 
     private fun stateFile(slot: Int): File = File(GameStore.statesDir(this), "${keyName}_s$slot.state")
@@ -681,6 +747,8 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         fastForward = EmulatorSettings.fastForward(this)
         speedMultiplier = EmulatorSettings.speed(this)
         showFps = EmulatorSettings.showFps(this)
+        smoothMode = EmulatorSettings.smoothMode(this)
+        glView.queueEvent { applySmoothFilter() }
         InputMapper.load(this)
         glView.onResume()
         paused = false

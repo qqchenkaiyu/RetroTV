@@ -21,14 +21,37 @@
             android:contentDescription="@null"
             android:scaleType="centerCrop" />
 
+        <!-- 保底标题卡：封面缺失/加载/离线时显示，游戏名 + 系统配色渐变 -->
         <TextView
             android:id="@+id/tvPlaceholder"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="#1A2038"
             android:gravity="center"
+            android:maxLines="3"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:ellipsize="end"
+            android:text="游戏名"
+            android:textColor="#F6F8FF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <!-- 右上角系统角标 -->
+        <TextView
+            android:id="@+id/tvBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="6dp"
+            android:background="#00000000"
+            android:paddingStart="7dp"
+            android:paddingEnd="7dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
             android:text="GBA"
-            android:textColor="#7C4DFF"
-            android:textSize="24sp"
+            android:textColor="#0B0F1C"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </FrameLayout>
 
