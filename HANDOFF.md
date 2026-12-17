@@ -210,6 +210,7 @@ tools/                             # fetch_cores / fetch_covers / fetch_covers2 
    - UI 断言用 `adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml`，PowerShell 里 `python -X utf8` 解析中文（注意 PowerShell 管道给 python 的 stdin 会按 GBK 编码导致中文乱码，临时脚本要用 UTF-8 文件；PowerShell 的 `-like '?? *'` 会匹配空格开头的已修改行，清理 untracked 文件不要用它筛 git status）。
    - 模拟器可当第二台验证设备，但真机（坚果投影 1920x1080@320dpi Android 9，冷启动约 1.3s，已授权 adb）更流畅；纯逻辑/接口用主机直连 `127.0.0.1:8000` 做 HTTP 单测最快。
 10. **焦点坑（0.5.4 已修）**：`rv.findFocus()` 可能返回 `RecyclerView` 自身，此时 `getChildViewHolder` 抛 `IllegalArgumentException: View ... is not a direct child of ...RecyclerView`；`currentFocusedPosition()` 已改为沿 parent 找到 `rv` 的直接子项再取 ViewHolder，`restoreListFocus(position<0)` 直接返回。触摸长按打开对话框后系统处于 touch mode，首项需 `isFocusableInTouchMode = true` 才能在 onShow 里成功拿焦点，否则第一次按 OK 只落焦不触发点击。
+11. **本机命令执行约定（2026-12-17 起）**：优先用 **Git Bash**（`C:\Program Files\Git\bin\bash.exe`，bash 5.2；git/adb/python/gh 均在 PATH，gradle 仍需上面的绝对路径）写 `.sh` 脚本再执行，避免 PowerShell 5 的二进制重定向损坏 PNG、管道给 python 按 GBK 乱码、`&&` 不可用、引号解析等坑。Git Bash 下注意：`adb shell` 传 `/sdcard/...` 要加 `MSYS_NO_PATHCONV=1`；bash 里 `?` 同样是单字符 glob，**不要用模式匹配去筛 `git status` 输出再删除**（应解析 porcelain 前两列是否为 `??`，或先 `git clean -nd` / `git rm --cached` 预览，或显式列路径）；输出 UTF-8 中文加 `export PYTHONIOENCODING=utf-8` + `python -X utf8`。
 
 ## 11. 常用排查速查
 
