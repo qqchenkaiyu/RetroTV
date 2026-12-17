@@ -2,6 +2,9 @@ package com.retrotv.gamebox
 
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -17,6 +20,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
@@ -24,6 +29,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.retrotv.gamebox.data.GameStore
 import com.retrotv.gamebox.emu.InputMapper
 import com.retrotv.gamebox.emu.RetroCore
+import com.retrotv.gamebox.ui.CardDialog
 import java.io.File
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat
@@ -33,6 +39,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.math.roundToInt
 
 class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
 
@@ -43,6 +50,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         const val EXTRA_KEY = "key"
         private const val MAX_W = 1024
         private const val MAX_H = 1024
+        private const val THUMB_W = 160
         private const val VS = "attribute vec2 aPos; attribute vec2 aUv; varying vec2 vUv;" +
             "void main(){ vUv = aUv; gl_Position = vec4(aPos, 0.0, 1.0); }"
         private const val FS = "precision mediump float; varying vec2 vUv; uniform sampler2D uTex;" +
@@ -90,6 +98,8 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     private var keyName = "game"
     private var gameTitle = "游戏"
     private var menuShowing = false
+    /** 主线程设置 > 0 后，GL 线程下一帧把当前画面写成该槽位的缩略图。 */
+    @Volatile private var pendingThumbSlot = 0
 
     // GL state (GL thread only)
     private var prog = 0
@@ -444,6 +454,12 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         val w = packed and 0xFFFF
         val hh = packed ushr 16
         if (w <= 0 || hh <= 0) return
+        // 存档缩略图：GL 线程持有 frameBuf 与尺寸，在纹理上传前把当前帧缩成小图落盘。
+        val thumbSlot = pendingThumbSlot
+        if (thumbSlot > 0) {
+            pendingThumbSlot = 0
+            saveStateThumb(thumbSlot, buf, w, hh)
+        }
 
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
@@ -658,7 +674,42 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     }
 
     private fun stateFile(slot: Int): File = File(GameStore.statesDir(this), "${keyName}_s$slot.state")
+    private fun stateThumbFile(slot: Int): File = File(GameStore.statesDir(this), "${keyName}_s$slot.png")
     private fun legacyStateFile(): File = File(GameStore.statesDir(this), "$keyName.state")
+
+    /** GL 线程调用：把 frameBuf 里的 RGBA 帧转成 ARGB 并缩放成缩略图写入槽位 png。 */
+    private fun saveStateThumb(slot: Int, buf: ByteBuffer, w: Int, hh: Int) {
+        try {
+            val count = w * hh
+            if (count <= 0 || buf.capacity() < count * 4) return
+            val bytes = ByteArray(count * 4)
+            buf.position(0)
+            buf.get(bytes)
+            val px = IntArray(count)
+            var o = 0
+            for (i in 0 until count) {
+                val r = bytes[o].toInt() and 0xFF
+                val g = bytes[o + 1].toInt() and 0xFF
+                val b = bytes[o + 2].toInt() and 0xFF
+                px[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                o += 4
+            }
+            val full = Bitmap.createBitmap(px, w, hh, Bitmap.Config.ARGB_8888)
+            val th = (hh * THUMB_W.toFloat() / w).roundToInt().coerceAtLeast(1)
+            val thumb = Bitmap.createScaledBitmap(full, THUMB_W, th, true)
+            if (thumb !== full) full.recycle()
+            val out = stateThumbFile(slot)
+            out.parentFile?.mkdirs()
+            val tmp = File(out.absolutePath + ".part")
+            tmp.outputStream().use { thumb.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            thumb.recycle()
+            if (!tmp.renameTo(out)) {
+                tmp.copyTo(out, overwrite = true)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
 
     private fun stateLabel(slot: Int): String {
         val f = stateFile(slot).takeIf { it.exists() } ?: legacyStateFile().takeIf { slot == 1 && it.exists() }
@@ -669,11 +720,91 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
     }
 
     private fun showSlotDialog(title: String, action: (Int) -> Unit) {
-        val labels = (1..3).map { stateLabel(it) }.toTypedArray()
-        AlertDialog.Builder(this, R.style.DarkDialog)
-            .setTitle(title)
-            .setItems(labels) { _, which -> action(which + 1) }
-            .show()
+        lateinit var cd: CardDialog
+        val rows = (1..3).map { slot ->
+            slotRow(slot) {
+                cd.dismiss()
+                action(slot)
+            }
+        }
+        cd = CardDialog(
+            this,
+            boardWidthRatio = 0.58f,
+            onShow = { CardDialog.focusInTouchMode(rows.firstOrNull()) }
+        )
+        cd.card.setPadding(cd.dp(20), cd.dp(16), cd.dp(20), cd.dp(16))
+        cd.card.addView(TextView(this).apply {
+            text = title
+            textSize = 22f
+            setTextColor(0xFFFFFFFF.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, cd.dp(8))
+        })
+        rows.forEach { row ->
+            cd.card.addView(row, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = cd.dp(6) })
+        }
+        cd.show()
+    }
+
+    /** 存档槽位行：左侧缩略图（无图时占位）+ 右侧槽位/时间/大小。 */
+    private fun slotRow(slot: Int, onClick: () -> Unit): View {
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = true
+            isClickable = true
+            setBackgroundResource(R.drawable.selector_tile)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val box = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(112), dp(80))
+            setBackgroundColor(0xFF0B0F1C.toInt())
+        }
+        val iv = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "槽位 $slot 缩略图"
+        }
+        var loaded = false
+        val tf = stateThumbFile(slot)
+        if (tf.exists() && tf.length() > 0) {
+            val bmp = BitmapFactory.decodeFile(tf.absolutePath)
+            if (bmp != null) {
+                iv.setImageBitmap(bmp)
+                loaded = true
+            }
+        }
+        box.addView(iv)
+        if (!loaded) {
+            box.addView(TextView(this).apply {
+                text = "无缩略图"
+                textSize = 12f
+                setTextColor(0xFF6B7894.toInt())
+                gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            })
+        }
+        val label = TextView(this).apply {
+            text = stateLabel(slot)
+            textSize = 18f
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(14), 0, 0, 0)
+        }
+        row.addView(box)
+        row.addView(label)
+        row.setOnClickListener { onClick() }
+        return row
     }
 
     private fun saveState(slot: Int) {
@@ -689,6 +820,8 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
             try {
                 stateFile(slot).writeBytes(data)
                 if (slot == 1) legacyStateFile().writeBytes(data)
+                // 交给 GL 线程下一帧截当前画面存缩略图（主线程不碰 GL 用的 frameBuf）。
+                pendingThumbSlot = slot
                 toast("已保存到槽位 $slot")
             } catch (t: Throwable) {
                 toast("写入失败：${t.message}")
@@ -723,6 +856,7 @@ class EmulatorActivity : AppCompatActivity(), GLSurfaceView.Renderer {
         }
         a.delete()
         b?.delete()
+        stateThumbFile(slot).delete()
         toast("已删除槽位 $slot")
     }
 

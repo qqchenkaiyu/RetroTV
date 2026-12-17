@@ -73,13 +73,17 @@ def _safe_id(gid):
 
 
 def _boxlist(fc, system):
+    """返回 [(盒绘文件名, norm 后的名, 小写 token 元组)]，按平台缓存。"""
     key = fc.SYSTEM_BOX.get(system, "")
     if not key:
         return []
     with _boxlist_lock:
         if key in _boxlist_cache:
             return _boxlist_cache[key]
-    boxes = fc.load_boxlist(system)
+    boxes = [
+        (n, tk, tuple(re.findall(r"[0-9a-z]+", os.path.splitext(n)[0].lower())))
+        for n, tk in fc.load_boxlist(system)
+    ]
     with _boxlist_lock:
         _boxlist_cache[key] = boxes
     return boxes
@@ -105,7 +109,6 @@ def _candidate_keys(fc, title):
         top = hits[0][0]
         for length, aliases in hits:
             (specific if length == top else generic).extend(aliases)
-    specific.extend(fc.english_fragments(title))
 
     def norm_keys(raw):
         seen, out = set(), []
@@ -115,15 +118,20 @@ def _candidate_keys(fc, title):
                 seen.add(k)
                 out.append(k)
         return out
-
+    # 标题自带的英文片段只用较长（norm 后 >= 5）的，避免 SEED / Zero 这类短词
+    # 被当成泛用 key 误匹配到无关游戏；词典别名仍允许 >= 4。
     spec = norm_keys(specific)
+    for frag in fc.english_fragments(title):
+        k = fc.norm(frag)
+        if len(k) >= 5 and k not in spec:
+            spec.append(k)
     gen = [k for k in norm_keys(generic) if k not in spec]
     return spec, gen
 
 
 def _region_rank(name):
     low = name.lower()
-    if "(usa, europe)" in low or "(usa)" in low or "(world)" in low:
+    if re.search(r"\((?:usa|world)(?:\s*,|\))", low):
         return 0
     if "(europe)" in low:
         return 1
@@ -132,37 +140,119 @@ def _region_rank(name):
     return 3
 
 
-def _rank_candidates(fc, title, system, limit=MAX_CANDIDATES):
+# 一个匹配 key 按词边界命中的「不同盒绘名（去掉区域/版本括号后）」超过该数量，
+# 视为泛用词（如 mario / sonic / kirby），排在后面作为低置信候选。
+_GENERIC_BASE_LIMIT = 3
+_EDITION_BAD_RE = re.compile(r"\((?:beta|proto(?:type)?|demo|kiosk|sample|alpha|program|test)\)", re.I)
+_REISSUE_RE = re.compile(r"^(?:classic nes series|famicom mini|nes classics|game boy gallery|sega classics)", re.I)
+_REVISION_RE = re.compile(r"\((?:rev|v)\s*[0-9a-z. ]+\)", re.I)
+_PARENS_RE = re.compile(r"\([^)]*\)|\[[^\]]*\]")
+
+
+def _base_name(name):
+    """去掉区域/版本括号后的归一化盒绘名，用于统计同一匹配 key 覆盖了多少款不同游戏。"""
+    stem = _PARENS_RE.sub(" ", os.path.splitext(name)[0])
+    return re.sub(r"[^0-9a-z]+", "", stem.lower())
+
+
+def _edition_rank(name):
+    """无后缀原版盒绘优先，其次是复刻/修订版（Rev/Rev A/Classic NES 等），最后是 Beta/Demo/测试版。"""
+    if _EDITION_BAD_RE.search(name):
+        return 2
+    if _REISSUE_RE.search(name) or _REVISION_RE.search(name):
+        return 1
+    return 0
+
+
+def _key_match_score(gkey, tokens, tkey):
+    """词边界优先的匹配打分。
+
+    相比 fetch_covers2.match_score 的纯子串匹配，这里要求 gkey 等于盒绘名中
+    连续若干 token 的拼接（如 sonic 命中 "Sonic Battle" 但不命中 "Supersonic"），
+    命中的是词边界时记 820+，只能子串命中时降到 700+，排在后面供人工选择。
+    """
+    if not gkey or not tkey:
+        return 0
+    if gkey == tkey:
+        return 1000
+    n = len(tokens)
+    for i in range(n):
+        acc = ""
+        for j in range(i, n):
+            acc += tokens[j]
+            if acc == gkey:
+                return 820 + min(len(gkey), 40)
+            if len(acc) >= len(gkey):
+                break
+    if len(gkey) >= 5 and gkey in tkey:
+        return 700 + min(len(gkey), 40)
+    if len(tkey) >= 5 and tkey in gkey:
+        return 680
+    return 0
+
+
+def _rank_candidates_detail(fc, title, system, limit=MAX_CANDIDATES):
+    """返回 [(盒绘名, strong)]：strong=True 表示按词边界命中且不是泛用词（可用于自动替换）。"""
     boxes = _boxlist(fc, system)
     spec, gen = _candidate_keys(fc, title)
     ordered, seen = [], set()
     for keys in (spec, gen):
         if not keys:
             continue
-        scored = []
-        for name, tk in boxes:
-            best = 0
+        matched = []
+        for name, tk, tokens in boxes:
+            best, best_key = 0, ""
             for gk in keys:
-                s = fc.match_score(gk, tk)
+                s = _key_match_score(gk, tokens, tk)
                 if s > best:
-                    best = s
+                    best, best_key = s, gk
             if best > 0:
-                scored.append((best, name))
-        scored.sort(key=lambda x: (-x[0], _region_rank(x[1]), x[1]))
-        for _, name in scored:
+                matched.append((name, best, best_key))
+        if not matched:
+            continue
+        base_by_key = {}
+        for name, s, key in matched:
+            if s >= 820:
+                base_by_key.setdefault(key, set()).add(_base_name(name))
+        generic_keys = {k for k, bases in base_by_key.items() if len(bases) > _GENERIC_BASE_LIMIT}
+        scored = []
+        for name, s, key in matched:
+            strong = s >= 820 and key not in generic_keys
+            scored.append((0 if strong else 1, -s, _edition_rank(name), _region_rank(name), name, strong))
+        scored.sort()
+        for row in scored:
+            name, strong = row[4], row[5]
             if name in seen:
                 continue
             seen.add(name)
-            ordered.append(name)
+            ordered.append((name, strong))
             if len(ordered) >= limit:
                 return ordered
     return ordered
 
 
-def _download_boxart_png(fc, system, filename, out_path):
+def _rank_candidates(fc, title, system, limit=MAX_CANDIDATES):
+    return [name for name, _ in _rank_candidates_detail(fc, title, system, limit)]
+
+
+def _download_boxart_png(fc, system, filename, out_path, library_dir=None):
     platform = fc.SYSTEM_REPO.get(system)
     if not platform:
         raise RuntimeError("unsupported system: %s" % system)
+    # 同一盒绘文件可能被多个游戏/版本引用：按 (system, filename) 做全局源缓存，
+    # 命中后直接复制，避免重复调用 gh api（GitHub 限速 5000 次/小时）。
+    src = None
+    if library_dir:
+        src = os.path.join(
+            library_dir, "candidates", "_src",
+            "%s_%s.png" % (system, hashlib.sha1(filename.encode("utf-8")).hexdigest()[:12]),
+        )
+        if os.path.isfile(src) and os.path.getsize(src) > 0:
+            os.makedirs(os.path.dirname(out_path), exist_ok=True)
+            tmp = out_path + ".%d.part" % threading.get_ident()
+            shutil.copyfile(src, tmp)
+            os.replace(tmp, out_path)
+            return
     ep = "/contents/" + urllib.parse.quote(platform + "/Named_Boxarts/" + filename, safe="/")
     r = subprocess.run(
         ["gh", "api", "repos/" + fc.REPO + ep, "--jq", ".content"],
@@ -175,33 +265,53 @@ def _download_boxart_png(fc, system, filename, out_path):
     img = Image.open(io.BytesIO(data)).convert("RGB")
     img = img.resize((200, 120), Image.LANCZOS)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    tmp = out_path + ".part"
+    tmp = out_path + ".%d.part" % threading.get_ident()
     img.save(tmp, "PNG", optimize=True)
     os.replace(tmp, out_path)
+    if src:
+        try:
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            stmp = src + ".%d.part" % threading.get_ident()
+            shutil.copyfile(out_path, stmp)
+            os.replace(stmp, src)
+        except Exception:
+            pass
 
 
-def build_candidates(library_dir, gid, title, system):
-    """为该游戏找出最多 MAX_CANDIDATES 张候选盒绘并缓存缩略图，返回 (items, note)。"""
+def build_candidates(library_dir, gid, title, system, names=None):
+    """为该游戏找出最多 MAX_CANDIDATES 张候选盒绘并缓存缩略图，返回 (items, note)。
+
+    - 候选按图片内容 SHA1 去重（libretro 同名盒绘会被复制多份，如红宝石多个区版），
+      去重后不足 MAX_CANDIDATES 时自动从后续匹配名补位。
+    - names 可由调用方（离线预生成脚本）预先传入，避免重复做匹配计算。
+    """
     if not title:
         return [], "missing title"
     safe = _safe_id(gid)
     cdir = os.path.join(library_dir, "candidates", safe)
     meta_path = os.path.join(cdir, "meta.json")
     with _candidate_lock(safe):
-        # 同 id + 同标题/系统时直接复用已下载的候选（秒回）。
+        # 同 id + 同标题/系统时直接复用已下载的候选（秒回）；含重复内容或文件缺失的旧缓存视为失效，重建补位。
         try:
             meta = json.load(open(meta_path, encoding="utf-8"))
             if meta.get("title") == title and meta.get("system") == system:
-                items = []
+                raw = []
                 for it in meta.get("items", []):
                     fn = os.path.basename(str(it.get("file", "")))
                     full = os.path.join(cdir, fn)
                     if fn and os.path.isfile(full) and os.path.getsize(full) > 0:
-                        items.append({
-                            "name": str(it.get("name", "")),
-                            "url": "candidates/%s/%s" % (safe, fn),
-                        })
-                if items:
+                        raw.append((str(it.get("name", "")), fn, full))
+                items, seen = [], set()
+                for name, fn, full in raw:
+                    try:
+                        h = hashlib.sha1(open(full, "rb").read()).hexdigest()
+                    except Exception:
+                        h = fn
+                    if h in seen:
+                        continue
+                    seen.add(h)
+                    items.append({"name": name, "url": "candidates/%s/%s" % (safe, fn)})
+                if items and len(items) == len(raw):
                     return items[:MAX_CANDIDATES], ""
         except Exception:
             pass
@@ -209,7 +319,8 @@ def build_candidates(library_dir, gid, title, system):
             fc = _load_fc()
         except Exception as e:
             return [], "matching module unavailable: %s" % e
-        names = _rank_candidates(fc, title, system)
+        if names is None:
+            names = _rank_candidates(fc, title, system, limit=MAX_CANDIDATES * 3)
         if not names:
             return [], "no matching boxart"
         os.makedirs(cdir, exist_ok=True)
@@ -221,16 +332,37 @@ def build_candidates(library_dir, gid, title, system):
             if os.path.isfile(out) and os.path.getsize(out) > 0:
                 return idx, name, fn
             try:
-                _download_boxart_png(fc, system, name, out)
+                _download_boxart_png(fc, system, name, out, library_dir)
                 return idx, name, fn
             except Exception:
                 return idx, name, None
 
         done = []
-        with cf.ThreadPoolExecutor(max_workers=4) as ex:
-            for idx, name, fn in ex.map(job, list(enumerate(names))):
-                if fn:
-                    done.append((idx, name, fn))
+        seen_hash = set()
+        pos = 0
+        while len(done) < MAX_CANDIDATES and pos < len(names):
+            want = max(MAX_CANDIDATES - len(done), 1)
+            todo = list(enumerate(names))[pos:pos + want]
+            pos += len(todo)
+            got = []
+            with cf.ThreadPoolExecutor(max_workers=4) as ex:
+                for res in ex.map(job, todo):
+                    got.append(res)
+            got.sort(key=lambda x: x[0])
+            for idx, name, fn in got:
+                if not fn:
+                    continue
+                full = os.path.join(cdir, fn)
+                try:
+                    h = hashlib.sha1(open(full, "rb").read()).hexdigest()
+                except Exception:
+                    continue
+                if h in seen_hash:
+                    continue
+                seen_hash.add(h)
+                done.append((idx, name, fn))
+                if len(done) >= MAX_CANDIDATES:
+                    break
         if not done:
             return [], "download failed (gh api unavailable?)"
         done.sort(key=lambda x: x[0])

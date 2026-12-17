@@ -108,7 +108,13 @@ ZH_ALIAS = {
     "超级马里奥兄弟": ["super mario bros"],
     "超级马里奥": ["super mario"],
     "马里奥赛车": ["mario kart", "mario circuit"],
+    "马里奥医生": ["dr. mario", "doctor mario"],
+    "马里奥&路易基RPG": ["mario luigi superstar saga", "mario & luigi"],
+    "马里奥与路易基RPG": ["mario luigi superstar saga", "mario & luigi"],
     "马里奥": ["mario"],
+    "耀西的饼干": ["yoshi cookie", "yoshi's cookie", "yoshi no cookie"],
+    "耀西的蛋": ["yoshi no tamago", "yoshi"],
+    "耀西岛": ["yoshi's island", "yoshi island"],
     "耀西": ["yoshi"],
     # ---- 逆转裁判 ----
     "逆转裁判": ["gyakuten saiban", "ace attorney", "gyakuten"],
@@ -157,7 +163,8 @@ ZH_ALIAS = {
     "合金射击者": ["metal slug", "metalslug"],
     "合金装备": ["metal gear"],
     # ---- 星之卡比 ----
-    "星之卡比 梦之泉": ["kirby dream land", "hoshi no Kirby yume no izumi"],
+    "星之卡比 梦之泉的物语": ["kirby's adventure", "kirby adventure", "kirby dream land", "hoshi no Kirby yume no izumi"],
+    "星之卡比 梦之泉": ["kirby dream land", "hoshi no Kirby yume no izumi", "kirby nightmare in dream land"],
     "星之卡比": ["kirby", "hoshi no Kirby"],
     # ---- 世界传说 / Tales ----
     "世界传说 换装迷宫": ["tales of the world narikiri dungeon", "tales of the world"],
@@ -248,7 +255,8 @@ ZH_ALIAS = {
     # ---- 三国志 / 三国 ----
     "三国志": ["romance of the three kingdoms", "sangokushi", "three kingdoms"],
     # ---- 水浒传 ----
-    "水浒传": ["water margin", "sui ko"],
+    # 注：FC 水浒传（外星科技）是原创中文游戏，不是 Konami 的幻想水浒传（Suikoden），不要映射到 sui ko。
+    "水浒传": ["water margin"],
     # ---- 西游记 ----
     "西游记": ["west journey", "sayuki", "sonson"],
     # ---- 8 Eyes / Yie Ar ----
@@ -288,7 +296,12 @@ ZH_ALIAS = {
     # ---- 怒之铁拳 ----
     "怒之铁拳": ["streets of rage", "belt action"],
     # ---- 索尼克 ----
+    "索尼克战斗": ["sonic battle"],
     "索尼克": ["sonic"],
+    # ---- 其它 ----
+    "极速传说": ["f-zero maximum velocity", "fzero maximum velocity"],
+    "幽游白书Final": ["yu yu hakusho final"],
+    "JuJu传说": ["juju densetsu"],
     # ---- 梦幻之星 ----
     "梦幻之星": ["phantasya star", "phantasy star"],
     # ---- 光明与黑暗 ----

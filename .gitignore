@@ -12,3 +12,7 @@ app/src/main/jniLibs/
 
 # 构建产物
 dist/
+
+# Python 缓存
+__pycache__/
+*.pyc

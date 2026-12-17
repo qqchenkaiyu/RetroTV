@@ -32,6 +32,7 @@ import com.retrotv.gamebox.data.Pinyin
 import com.retrotv.gamebox.data.RepoClient
 import com.retrotv.gamebox.data.RepoScanManager
 import com.retrotv.gamebox.emu.InputMapper
+import com.retrotv.gamebox.ui.CardDialog
 import com.retrotv.gamebox.ui.GameAdapter
 import java.io.File
 
@@ -627,7 +628,6 @@ class MainActivity : AppCompatActivity() {
     /** 长按游戏磁贴：收藏 / 立即选图换封面 / 上报错图。 */
     private fun showGameMenuDialog(g: Game) {
         val restorePos = currentFocusedPosition()
-        var dialogRef: android.app.Dialog? = null
         val fav = g.id in favoriteIds
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
@@ -646,58 +646,37 @@ class MainActivity : AppCompatActivity() {
             setTextColor(0xFF9FB0D0.toInt())
             setPadding(0, dp(3), 0, dp(6))
         }
+        lateinit var cd: CardDialog
         val btnFav = menuButton(if (fav) "★ 取消收藏" else "☆ 加入收藏") {
-            dialogRef?.dismiss()
+            cd.dismiss()
             toggleFavorite(g)
         }
         val btnCover = menuButton("换一张封面（立即选图）") {
-            dialogRef?.dismiss()
+            cd.dismiss()
             requestCoverCandidates(g, restorePos)
         }
         val btnReport = menuButton("上报封面有误") {
-            dialogRef?.dismiss()
+            cd.dismiss()
             submitCoverReport(g)
         }
-        val btnCancel = menuButton("取消") { dialogRef?.dismiss() }
+        val btnCancel = menuButton("取消") { cd.dismiss() }
 
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            isClickable = true // 消费卡片空白处点击，避免穿透到外层 scrim
-            setBackgroundResource(R.drawable.bg_dialog)
-            setPadding(dp(24), dp(20), dp(24), dp(20))
-            addView(title)
-            addView(sub)
-            addView(btnFav)
-            addView(btnCover)
-            addView(btnReport)
-            addView(btnCancel)
-        }
-        // 用全屏 Dialog + 居中卡片：部分设备（如坚果投影 Android 9）会把普通 wrap 内容对话框
-        // 的高度限制到半屏，导致「上报封面有误 / 取消」按钮被裁掉。
-        val scrim = FrameLayout(this).apply {
-            addView(card, FrameLayout.LayoutParams(
-                (resources.displayMetrics.widthPixels * 0.48).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER
-            ))
-        }
-        val dialog = android.app.Dialog(this, R.style.DarkDialog)
-        dialogRef = dialog
-        dialog.setContentView(scrim)
-        scrim.setOnClickListener { dialogRef?.dismiss() }
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.setOnShowListener {
-            dialog.window?.setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            // 触摸长按打开时仍处于 touch mode，必须让按钮支持在 touch mode 下拿焦点，
-            // 否则第一次按 OK 只会落焦、不触发点击。
-            btnFav.isFocusableInTouchMode = true
-            btnFav.requestFocus()
-        }
-        dialog.setOnDismissListener { restoreListFocus(restorePos) }
-        dialog.show()
+        // 用公共全屏卡片弹窗：部分设备（如坚果投影 Android 9）会把普通 wrap 对话框的
+        // 高度限制到半屏，导致「上报封面有误 / 取消」按钮被裁掉。
+        cd = CardDialog(
+            this,
+            boardWidthRatio = 0.48f,
+            onShow = { CardDialog.focusInTouchMode(btnFav) },
+            onDismiss = { restoreListFocus(restorePos) }
+        )
+        cd.card.setPadding(cd.dp(24), cd.dp(20), cd.dp(24), cd.dp(20))
+        cd.card.addView(title)
+        cd.card.addView(sub)
+        cd.card.addView(btnFav)
+        cd.card.addView(btnCover)
+        cd.card.addView(btnReport)
+        cd.card.addView(btnCancel)
+        cd.show()
     }
 
     private fun restoreListFocus(position: Int) {
@@ -740,7 +719,7 @@ class MainActivity : AppCompatActivity() {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
         val dm = resources.displayMetrics
-        var dialogRef: android.app.Dialog? = null
+        lateinit var cd: CardDialog
 
         val title = TextView(this).apply {
             text = "选择封面：${g.title}"
@@ -789,7 +768,7 @@ class MainActivity : AppCompatActivity() {
                         marginEnd = dp(5)
                     }
                     setOnClickListener {
-                        dialogRef?.dismiss()
+                        cd.dismiss()
                         applyCandidateChoice(g, cand, restorePos)
                     }
                 }
@@ -845,46 +824,26 @@ class MainActivity : AppCompatActivity() {
             setTextColor(0xFFFFFFFF.toInt())
             setBackgroundResource(R.drawable.selector_button)
             isFocusable = true
-            setOnClickListener { dialogRef?.dismiss() }
+            setOnClickListener { cd.dismiss() }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(10) }
         }
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            isClickable = true
-            setBackgroundResource(R.drawable.bg_dialog)
-            setPadding(dp(20), dp(16), dp(20), dp(16))
-            addView(title)
-            addView(tip)
-            addView(scroll)
-            addView(cancel)
-        }
-        // 与游戏菜单一致：全屏 Dialog + 居中卡片，避开部分设备对 wrap 对话框的半屏高度限制。
-        val scrim = FrameLayout(this).apply {
-            addView(card, FrameLayout.LayoutParams(
-                (dm.widthPixels * 0.86).toInt(),
-                cardH,
-                Gravity.CENTER
-            ))
-        }
-        val dialog = android.app.Dialog(this, R.style.DarkDialog)
-        dialogRef = dialog
-        dialog.setContentView(scrim)
-        scrim.setOnClickListener { dialogRef?.dismiss() }
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.setOnShowListener {
-            dialog.window?.setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            // 同上：触摸路径打开弹窗时先让首张候选可在 touch mode 下拿焦点。
-            firstCell?.isFocusableInTouchMode = true
-            firstCell?.requestFocus()
-        }
-        dialog.setOnDismissListener { restoreListFocus(restorePos) }
-        dialog.show()
+        // 与游戏菜单一致：公共全屏卡片弹窗，避开部分设备对 wrap 对话框的半屏高度限制。
+        cd = CardDialog(
+            this,
+            boardWidthRatio = 0.86f,
+            boardHeight = cardH,
+            onShow = { CardDialog.focusInTouchMode(firstCell) },
+            onDismiss = { restoreListFocus(restorePos) }
+        )
+        cd.card.setPadding(cd.dp(20), cd.dp(16), cd.dp(20), cd.dp(16))
+        cd.card.addView(title)
+        cd.card.addView(tip)
+        cd.card.addView(scroll)
+        cd.card.addView(cancel)
+        cd.show()
     }
 
     /** 选定候选封面：提交服务端覆盖封面文件，并清本地缓存重新拉取新封面。 */
