@@ -1,10 +1,13 @@
 package com.retrotv.gamebox
 
 import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -15,11 +18,14 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.retrotv.gamebox.data.Favorites
 import com.retrotv.gamebox.data.Game
 import com.retrotv.gamebox.data.GameStore
 import com.retrotv.gamebox.data.Pinyin
@@ -33,6 +39,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var rv: RecyclerView
     private lateinit var emptyView: View
+    private lateinit var tvEmptyTitle: TextView
+    private lateinit var tvEmptySub: TextView
     private lateinit var tvCount: TextView
     private lateinit var tvPad: TextView
     private lateinit var btnLibrary: Button
@@ -54,6 +62,8 @@ class MainActivity : AppCompatActivity() {
     private val allGames = mutableListOf<Game>()
     private val games = mutableListOf<Game>()
     private var currentCategory = "all"
+    /** 收藏夹里的游戏 id（存 SharedPreferences，重新扫描不丢）。 */
+    private var favoriteIds: Set<String> = emptySet()
     private lateinit var adapter: GameAdapter
 
     /** 扫描期间的自动刷新不能抢走用户当前的焦点位置。 */
@@ -81,6 +91,8 @@ class MainActivity : AppCompatActivity() {
 
         rv = findViewById(R.id.rvGames)
         emptyView = findViewById(R.id.emptyView)
+        tvEmptyTitle = findViewById(R.id.tvEmptyTitle)
+        tvEmptySub = findViewById(R.id.tvEmptySub)
         tvCount = findViewById(R.id.tvCount)
         tvPad = findViewById(R.id.tvPad)
         btnLibrary = findViewById(R.id.btnLibrary)
@@ -97,6 +109,7 @@ class MainActivity : AppCompatActivity() {
 
         categoryButtons = mapOf(
             "all" to findViewById(R.id.catAll),
+            "fav" to findViewById(R.id.catFav),
             "gba" to findViewById(R.id.catGba),
             "gbc" to findViewById(R.id.catGbc),
             "fc" to findViewById(R.id.catFc),
@@ -121,7 +134,9 @@ class MainActivity : AppCompatActivity() {
         adapter = GameAdapter(
             games,
             onClick = { startGame(it) },
-            onLongClick = { showCoverReportDialog(it) }
+            onLongClick = { showGameMenuDialog(it) },
+            isFavorite = { it in favoriteIds },
+            onToggleFavorite = { toggleFavorite(it) }
         )
         rv.adapter = adapter
 
@@ -153,6 +168,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun reload(focus: Boolean = true) {
         allGames.clear()
+        favoriteIds = Favorites.ids(this)
         // Network games stay in the library even when their local cache has been evicted.
         allGames.addAll(GameStore.load(this).filter {
             !it.url.isNullOrBlank() || File(it.file).exists()
@@ -163,6 +179,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyCategory(focus: Boolean = true) {
         games.clear()
         val byCategory = when (currentCategory) {
+            "fav" -> allGames.filter { it.id in favoriteIds }
             "gba" -> allGames.filter { it.system == "gba" }
             "gbc" -> allGames.filter { it.system == "gbc" || it.system == "gb" }
             "fc" -> allGames.filter { it.system == "nes" || it.system == "fc" }
@@ -180,8 +197,19 @@ class MainActivity : AppCompatActivity() {
         val focusedPosition = if (focus) -1 else currentFocusedPosition()
         adapter.notifyDataSetChanged()
         emptyView.visibility = if (games.isEmpty()) View.VISIBLE else View.GONE
+        if (currentCategory == "fav" && searchQuery.isEmpty()) {
+            tvEmptyTitle.text = "还没有收藏的游戏"
+            tvEmptySub.text = "长按游戏磁贴选「加入收藏」，或点封面左上角 ☆ 直接收藏\n收藏分类可以混合显示各个模拟器的游戏"
+        } else {
+            tvEmptyTitle.text = "还没有游戏"
+            tvEmptySub.text = "按「资源库」扫描网络资源库\n游戏只在启动时按需下载，缓存数量可在「设置」中修改"
+        }
         val suffix = if (RepoScanManager.isRunning()) "（扫描中）" else ""
-        val catName = if (currentCategory == "all") "全部" else currentCategory.uppercase()
+        val catName = when (currentCategory) {
+            "all" -> "全部"
+            "fav" -> "收藏"
+            else -> currentCategory.uppercase()
+        }
         tvCount.text = if (allGames.isEmpty()) "" else
             if (searchQuery.isEmpty()) "$catName ${games.size} / ${allGames.size} 个游戏$suffix"
             else "搜索「$searchQuery」命中 ${games.size} 个 · $catName 共 ${byCategory.size} 个$suffix"
@@ -533,7 +561,14 @@ class MainActivity : AppCompatActivity() {
     /** 当前获得焦点的游戏在列表中的位置，没有焦点时返回 -1。 */
     private fun currentFocusedPosition(): Int {
         val focused = rv.findFocus() ?: return -1
-        val holder = rv.getChildViewHolder(focused)
+        // findFocus 可能返回 RecyclerView 自身（触摸后焦点落在列表容器）或子视图，
+        // 必须沿着 parent 找到直接子项再取 ViewHolder，否则 getChildViewHolder 会抛异常。
+        var child: View? = focused
+        while (child != null && child.parent !== rv) {
+            child = child.parent as? View
+        }
+        if (child == null) return -1
+        val holder = rv.getChildViewHolder(child)
         return holder?.adapterPosition ?: -1
     }
 
@@ -558,22 +593,278 @@ class MainActivity : AppCompatActivity() {
         tvPad.text = gamepadStatusCached
     }
 
-    /** 长按游戏磁贴：询问是否上报封面配错。 */
-    private fun showCoverReportDialog(g: Game) {
-        val tip = "游戏：${g.title}\n系统：${GameStore.systemLabel(g.system)}\n\n" +
-            "如果这张封面配错了（或缺失），可以上报给资源库，后续统一核对修正。"
+    /** 切换收藏并在当前分类下刷新；收藏分类下取消收藏会立即从列表消失。 */
+    private fun toggleFavorite(g: Game) {
+        val added = Favorites.toggle(this, g.id)
+        favoriteIds = Favorites.ids(this)
+        Toast.makeText(
+            this,
+            if (added) "已收藏：${g.title}" else "已取消收藏：${g.title}",
+            Toast.LENGTH_SHORT
+        ).show()
+        applyCategory(focus = false)
+        if (games.isEmpty() && currentCategory == "fav") {
+            rv.post { categoryButtons["fav"]?.requestFocus() }
+        }
+    }
+
+    private fun repoUrl(): String =
+        getSharedPreferences("cfg", MODE_PRIVATE).getString("repo_url", "").orEmpty()
+
+    private fun menuButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        textSize = 19f
+        setTextColor(0xFFFFFFFF.toInt())
+        setBackgroundResource(R.drawable.selector_button)
+        isFocusable = true
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = 14 }
+    }
+
+    /** 长按游戏磁贴：收藏 / 立即选图换封面 / 上报错图。 */
+    private fun showGameMenuDialog(g: Game) {
+        val restorePos = currentFocusedPosition()
+        var dialogRef: android.app.AlertDialog? = null
+        val fav = g.id in favoriteIds
+
+        val title = TextView(this).apply {
+            text = g.title
+            textSize = 22f
+            setTextColor(0xFFFFFFFF.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val sub = TextView(this).apply {
+            text = "系统：${GameStore.systemLabel(g.system)}"
+            textSize = 14f
+            setTextColor(0xFF9FB0D0.toInt())
+            setPadding(0, 6, 0, 10)
+        }
+        val btnFav = menuButton(if (fav) "★ 取消收藏" else "☆ 加入收藏") {
+            dialogRef?.dismiss()
+            toggleFavorite(g)
+        }
+        val btnCover = menuButton("换一张封面（立即选图）") {
+            dialogRef?.dismiss()
+            requestCoverCandidates(g, restorePos)
+        }
+        val btnReport = menuButton("上报封面有误") {
+            dialogRef?.dismiss()
+            submitCoverReport(g)
+        }
+        val btnCancel = menuButton("取消") { dialogRef?.dismiss() }
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 40, 48, 40)
+            addView(title)
+            addView(sub)
+            addView(btnFav)
+            addView(btnCover)
+            addView(btnReport)
+            addView(btnCancel)
+        }
         val dialog = android.app.AlertDialog.Builder(this, R.style.DarkDialog)
-            .setTitle("封面有误？")
-            .setMessage(tip)
-            .setPositiveButton("上报错图") { _, _ -> submitCoverReport(g) }
-            .setNegativeButton("取消", null)
+            .setView(wrap)
             .create()
-        dialog.window?.setBackgroundDrawableResource(R.drawable.bg_dialog)
+        dialogRef = dialog
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.setOnShowListener {
+            // 触摸长按打开时仍处于 touch mode，必须让按钮支持在 touch mode 下拿焦点，
+            // 否则第一次按 OK 只会落焦、不触发点击。
+            btnFav.isFocusableInTouchMode = true
+            btnFav.requestFocus()
+            dialog.window?.setLayout(
+                (resources.displayMetrics.widthPixels * 0.48).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        dialog.setOnDismissListener { restoreListFocus(restorePos) }
         dialog.show()
     }
 
+    private fun restoreListFocus(position: Int) {
+        if (games.isEmpty() || position < 0) return
+        rv.post {
+            val pos = position.coerceIn(0, games.size - 1)
+            rv.layoutManager?.findViewByPosition(pos)?.requestFocus()
+        }
+    }
+
+    /** 立即选图第一步：请求服务端返回多张候选封面，再弹出供选择。 */
+    private fun requestCoverCandidates(g: Game, restorePos: Int) {
+        Toast.makeText(this, "正在查找候选封面…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val list = RepoClient.fetchCoverCandidates(repoUrl(), g)
+            runOnUiThread {
+                when {
+                    list == null -> Toast.makeText(
+                        this,
+                        "获取候选失败，请确认资源库服务已更新并在线",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    list.isEmpty() -> Toast.makeText(
+                        this,
+                        "没有找到候选封面，可先上报错图后续人工修正",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    else -> showCandidateChooserDialog(g, list, restorePos)
+                }
+            }
+        }.start()
+    }
+
+    /** 立即选图第二步：弹窗展示候选封面（网格，遥控器方向键选择、OK 确认）。 */
+    private fun showCandidateChooserDialog(
+        g: Game,
+        candidates: List<RepoClient.CoverCandidate>,
+        restorePos: Int
+    ) {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        var dialogRef: android.app.AlertDialog? = null
+
+        val title = TextView(this).apply {
+            text = "选择封面：${g.title}"
+            textSize = 22f
+            setTextColor(0xFFFFFFFF.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val tip = TextView(this).apply {
+            text = "共 ${candidates.size} 张候选 · 方向键移动，按 OK 设为该游戏封面 · 返回键取消"
+            textSize = 14f
+            setTextColor(0xFF9FB0D0.toInt())
+            setPadding(0, dp(6), 0, dp(14))
+        }
+
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val columns = 3
+        var firstCell: View? = null
+        val rows = (candidates.size + columns - 1) / columns
+        for (r in 0 until rows) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            for (c in 0 until columns) {
+                val idx = r * columns + c
+                if (idx >= candidates.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                    continue
+                }
+                val cand = candidates[idx]
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    isFocusable = true
+                    isClickable = true
+                    setBackgroundResource(R.drawable.selector_tile)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = dp(5)
+                        marginEnd = dp(5)
+                    }
+                    setOnClickListener {
+                        dialogRef?.dismiss()
+                        applyCandidateChoice(g, cand, restorePos)
+                    }
+                }
+                val iv = ImageView(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(150)
+                    )
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(0xFF0B0F1C.toInt())
+                    contentDescription = cand.name
+                }
+                val name = TextView(this).apply {
+                    text = cand.name
+                    textSize = 13f
+                    setTextColor(0xFFFFFFFF.toInt())
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(6), 0, 0)
+                }
+                cell.addView(iv)
+                cell.addView(name)
+                row.addView(cell)
+                if (firstCell == null) firstCell = cell
+                // 缩略图后台拉取（服务端已缓存，单个仅十几 KB）。
+                Thread {
+                    val bytes = RepoClient.fetchBytes(cand.url)
+                    val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                    if (bmp != null) runOnUiThread { iv.setImageBitmap(bmp) }
+                }.start()
+            }
+            grid.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = if (r == 0) 0 else dp(10) })
+        }
+
+        val cancel = Button(this).apply {
+            text = "取消"
+            textSize = 18f
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundResource(R.drawable.selector_button)
+            isFocusable = true
+            setOnClickListener { dialogRef?.dismiss() }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 32, 36, 32)
+            addView(title)
+            addView(tip)
+            addView(grid)
+            addView(cancel)
+        }
+        val dialog = android.app.AlertDialog.Builder(this, R.style.DarkDialog)
+            .setView(wrap)
+            .create()
+        dialogRef = dialog
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.setOnShowListener {
+            // 同上：触摸路径打开弹窗时先让首张候选可在 touch mode 下拿焦点。
+            firstCell?.isFocusableInTouchMode = true
+            firstCell?.requestFocus()
+            dialog.window?.setLayout(
+                (resources.displayMetrics.widthPixels * 0.86).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        dialog.setOnDismissListener { restoreListFocus(restorePos) }
+        dialog.show()
+    }
+
+    /** 选定候选封面：提交服务端覆盖封面文件，并清本地缓存重新拉取新封面。 */
+    private fun applyCandidateChoice(g: Game, cand: RepoClient.CoverCandidate, restorePos: Int) {
+        Toast.makeText(this, "正在更换封面…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val ok = RepoClient.chooseCover(repoUrl(), g, cand)
+            runOnUiThread {
+                if (ok) {
+                    GameAdapter.invalidateCoverCache(this, g)
+                    applyCategory(focus = false)
+                    restoreListFocus(restorePos)
+                    Toast.makeText(this, "封面已更换：${g.title}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "更换失败，请检查资源库服务是否在线", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+
     private fun submitCoverReport(g: Game) {
-        val repoUrl = getSharedPreferences("cfg", MODE_PRIVATE).getString("repo_url", "").orEmpty()
+        val repoUrl = repoUrl()
         Toast.makeText(this, "正在上报…", Toast.LENGTH_SHORT).show()
         Thread {
             val ok = RepoClient.reportWrongCover(repoUrl, g)

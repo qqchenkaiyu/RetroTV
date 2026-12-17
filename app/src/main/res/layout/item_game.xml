@@ -53,6 +53,25 @@
             android:textColor="#0B0F1C"
             android:textSize="11sp"
             android:textStyle="bold" />
+
+        <!-- 左上角收藏星标按钮：触摸/鼠标点一下切换收藏；遥控器长按磁贴也能收藏 -->
+        <TextView
+            android:id="@+id/tvFav"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="6dp"
+            android:background="@drawable/bg_fav"
+            android:clickable="true"
+            android:focusable="false"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:text="☆"
+            android:textColor="#BAC6DF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
     </FrameLayout>
 
     <TextView

@@ -2,6 +2,7 @@ package com.retrotv.gamebox.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -201,7 +202,13 @@ object RepoClient {
      * 同理也不走 HttpURLConnection：实测它对这服务的 body 读取必抛
      * ProtocolException: unexpected end of stream。
      */
-    private fun rawHttp(method: String, urlStr: String, body: ByteArray?, contentType: String?): ByteArray {
+    private fun rawHttp(
+        method: String,
+        urlStr: String,
+        body: ByteArray?,
+        contentType: String?,
+        readTimeoutMs: Int = READ_TIMEOUT
+    ): ByteArray {
         val u = URL(urlStr)
         val host = u.host
         val port = if (u.port > 0) u.port else 80
@@ -209,7 +216,7 @@ object RepoClient {
         if (path.isEmpty()) path = "/"
         val sock = java.net.Socket()
         sock.connect(java.net.InetSocketAddress(host, port), CONNECT_TIMEOUT)
-        sock.soTimeout = READ_TIMEOUT
+        sock.soTimeout = readTimeoutMs
         try {
             val req = buildString {
                 append("$method $path HTTP/1.1\r\n")
@@ -350,53 +357,156 @@ object RepoClient {
     /** 错图上报接口：POST 到资源库服务根目录下的 report_cover。 */
     const val REPORT_PATH = "report_cover"
 
+    /** 候选封面查询 / 选定候选封面接口。 */
+    const val CANDIDATES_PATH = "cover_candidates"
+    const val CHOOSE_PATH = "choose_cover"
+
+    /** 候选封面：path 是相对服务根目录的路径，url 已拼好完整地址。 */
+    data class CoverCandidate(val name: String, val path: String, val url: String)
+
+    /** 资源库服务根地址：优先用索引地址，其次用封面 URL（老配置没填索引时）。 */
+    private fun serviceBase(repoIndexUrl: String, g: Game): String? {
+        val coverUrl = g.coverUrl.orEmpty()
+        return when {
+            repoIndexUrl.startsWith("http://", true) || repoIndexUrl.startsWith("https://", true) ->
+                baseOf(repoIndexUrl)
+            coverUrl.startsWith("http://", true) || coverUrl.startsWith("https://", true) ->
+                baseOf(coverUrl)
+            else -> null
+        }
+    }
+
+    private fun endpointOf(base: String, path: String): String =
+        if (base.endsWith("/")) base + path else "$base/$path"
+
+    /** 统一发 JSON POST：http 走裸 Socket，其它走 HttpURLConnection。 */
+    private fun postJson(endpoint: String, payload: String, timeoutMs: Int = READ_TIMEOUT): String? {
+        if (endpoint.startsWith("http://", true)) {
+            return String(
+                rawHttp("POST", endpoint, payload.toByteArray(Charsets.UTF_8), "application/json", timeoutMs),
+                Charsets.UTF_8
+            )
+        }
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection)
+        conn.connectTimeout = CONNECT_TIMEOUT
+        conn.readTimeout = timeoutMs
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        conn.setRequestProperty("Connection", "close")
+        try {
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode !in 200..299) return null
+            return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /**
      * 上报封面配错（或缺失）。repoIndexUrl 传资源库 index 地址即可，取其所在目录作为服务根。
      * 服务端追加记录到 reports/cover_reports.jsonl；返回是否上报成功。
      */
     fun reportWrongCover(repoIndexUrl: String, g: Game, note: String = ""): Boolean {
-        val coverUrl = g.coverUrl.orEmpty()
-        val base = when {
-            repoIndexUrl.startsWith("http://", true) || repoIndexUrl.startsWith("https://", true) ->
-                baseOf(repoIndexUrl)
-            coverUrl.startsWith("http://", true) || coverUrl.startsWith("https://", true) ->
-                baseOf(coverUrl)
-            else -> return false
-        }
-        val endpoint = if (base.endsWith("/")) base + REPORT_PATH else "$base/$REPORT_PATH"
+        val base = serviceBase(repoIndexUrl, g) ?: return false
+        val endpoint = endpointOf(base, REPORT_PATH)
         val payload = JSONObject().apply {
             put("id", g.id)
             put("title", g.title)
             put("system", g.system)
-            put("cover", coverUrl)
+            put("cover", g.coverUrl.orEmpty())
             put("reason", "wrong_cover")
             put("note", note)
         }.toString()
         return try {
-            if (endpoint.startsWith("http://", true)) {
-                val resp = String(
-                    rawHttp("POST", endpoint, payload.toByteArray(Charsets.UTF_8), "application/json"),
-                    Charsets.UTF_8
+            val resp = postJson(endpoint, payload)
+            resp != null && (resp.contains("\"ok\": true") || resp.contains("\"ok\":true"))
+        } catch (t: Throwable) {
+            Log.w("RetroTV", "report cover failed: ${g.id} -> ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
+    }
+
+    /**
+     * 立即选图：让服务端按标题/系统返回多张候选封面（最多 6 张）。
+     * 服务端首次需要下载候选图，给 60 秒读超时；失败返回 null，无候选返回空列表。
+     */
+    fun fetchCoverCandidates(repoIndexUrl: String, g: Game): List<CoverCandidate>? {
+        val base = serviceBase(repoIndexUrl, g) ?: return null
+        val endpoint = endpointOf(base, CANDIDATES_PATH)
+        val payload = JSONObject().apply {
+            put("id", g.id)
+            put("title", g.title)
+            put("system", g.system)
+            put("cover", g.coverUrl.orEmpty())
+        }.toString()
+        return try {
+            val text = postJson(endpoint, payload, 60000) ?: return null
+            val o = JSONObject(text)
+            if (!o.optBoolean("ok", false)) return null
+            val arr = o.optJSONArray("candidates") ?: JSONArray()
+            val out = ArrayList<CoverCandidate>()
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                val path = c.optString("url").trim().trimStart('/')
+                if (path.isEmpty()) continue
+                out.add(
+                    CoverCandidate(
+                        name = c.optString("name", "候选 ${i + 1}"),
+                        path = path,
+                        url = base + path
+                    )
                 )
-                resp.contains("\"ok\": true") || resp.contains("\"ok\":true")
+            }
+            out
+        } catch (t: Throwable) {
+            Log.w("RetroTV", "cover candidates failed: ${g.id} -> ${t.javaClass.simpleName}: ${t.message}")
+            null
+        }
+    }
+
+    /** 把选中的候选封面提交给服务端，由服务端覆盖资源库里的封面文件。 */
+    fun chooseCover(repoIndexUrl: String, g: Game, cand: CoverCandidate): Boolean {
+        val base = serviceBase(repoIndexUrl, g) ?: return false
+        val endpoint = endpointOf(base, CHOOSE_PATH)
+        val payload = JSONObject().apply {
+            put("id", g.id)
+            put("title", g.title)
+            put("system", g.system)
+            put("cover", g.coverUrl.orEmpty())
+            put("candidate", cand.path)
+            put("name", cand.name)
+        }.toString()
+        return try {
+            val resp = postJson(endpoint, payload) ?: return false
+            resp.contains("\"ok\": true") || resp.contains("\"ok\":true")
+        } catch (t: Throwable) {
+            Log.w("RetroTV", "choose cover failed: ${g.id} -> ${t.javaClass.simpleName}: ${t.message}")
+            false
+        }
+    }
+
+    /** 下载候选封面缩略图到内存（供选择对话框预览）。 */
+    fun fetchBytes(url: String): ByteArray? {
+        return try {
+            if (url.startsWith("http://", true)) {
+                rawHttpGet(url)
             } else {
-                val conn = (URL(endpoint).openConnection() as HttpURLConnection)
+                val conn = (URL(url).openConnection() as HttpURLConnection)
                 conn.connectTimeout = CONNECT_TIMEOUT
                 conn.readTimeout = READ_TIMEOUT
-                conn.requestMethod = "POST"
-                conn.doOutput = true
-                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 conn.setRequestProperty("Connection", "close")
                 try {
-                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-                    conn.responseCode in 200..299
+                    if (conn.responseCode in 200..299) {
+                        conn.inputStream.use { it.readBytes() }
+                    } else null
                 } finally {
                     conn.disconnect()
                 }
             }
         } catch (t: Throwable) {
-            android.util.Log.w("RetroTV", "report cover failed: ${g.id} -> ${t.javaClass.simpleName}: ${t.message}")
-            false
+            Log.w("RetroTV", "fetch bytes failed: $url -> ${t.message}")
+            null
         }
     }
 

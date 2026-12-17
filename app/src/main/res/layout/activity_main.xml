@@ -129,6 +129,14 @@
                 android:text="全部" />
 
             <Button
+                android:id="@+id/catFav"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="收藏" />
+
+            <Button
                 android:id="@+id/catGba"
                 style="@style/TvButton"
                 android:layout_width="wrap_content"
@@ -201,6 +209,7 @@
             android:orientation="vertical">
 
             <TextView
+                android:id="@+id/tvEmptyTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="还没有游戏"
@@ -209,6 +218,7 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/tvEmptySub"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
@@ -224,7 +234,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="方向键 选择分类和游戏 · OK 启动 · 搜索框按 OK 输入首字母 · 菜单键 打开资源库 · 手柄即插即用"
+        android:text="方向键 选择分类和游戏 · OK 启动 · 搜索框按 OK 输入首字母 · 长按游戏 收藏/换封面/上报 · 菜单键 打开资源库"
         android:textColor="#66748F"
         android:textSize="13sp" />
 </LinearLayout>

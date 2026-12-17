@@ -23,13 +23,16 @@ import java.util.concurrent.ThreadFactory
 class GameAdapter(
     private val items: MutableList<Game>,
     private val onClick: (Game) -> Unit,
-    private val onLongClick: ((Game) -> Unit)? = null
+    private val onLongClick: ((Game) -> Unit)? = null,
+    private val isFavorite: (String) -> Boolean = { false },
+    private val onToggleFavorite: ((Game) -> Unit)? = null
 ) : RecyclerView.Adapter<GameAdapter.VH>() {
 
     class VH(v: View) : RecyclerView.ViewHolder(v) {
         val cover: ImageView = v.findViewById(R.id.ivCover)
         val placeholder: TextView = v.findViewById(R.id.tvPlaceholder)
         val badge: TextView = v.findViewById(R.id.tvBadge)
+        val fav: TextView = v.findViewById(R.id.tvFav)
         val title: TextView = v.findViewById(R.id.tvTitle)
         val sub: TextView = v.findViewById(R.id.tvSub)
     }
@@ -52,6 +55,19 @@ class GameAdapter(
             GameStore.coversDir(c),
             g.id.replace(Regex("[^A-Za-z0-9._-]"), "_") + ".png"
         )
+
+        /** 封面被服务端替换后清掉本地缓存，下次绑定会重新拉取新封面。 */
+        fun invalidateCoverCache(c: Context, g: Game) {
+            synchronized(pending) { pending.remove(g.id) }
+            try {
+                coverFileFor(c, g).delete()
+            } catch (_: Throwable) {
+            }
+            try {
+                g.cover?.let { File(it).delete() }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -79,6 +95,11 @@ class GameAdapter(
         holder.placeholder.background = titleBg(g.system)
         holder.badge.text = label
         holder.badge.background = badgeBg(g.system)
+        val fav = isFavorite(g.id)
+        holder.fav.text = if (fav) "★" else "☆"
+        holder.fav.setTextColor(if (fav) 0xFFFFC857.toInt() else 0xFFBAC6DF.toInt())
+        holder.fav.contentDescription = if (fav) "取消收藏" else "收藏"
+        holder.fav.setOnClickListener { onToggleFavorite?.invoke(g) }
         val cf = resolveCover(holder.itemView.context, g)
         if (cf != null && cf.exists()) {
             holder.cover.tag = g.id

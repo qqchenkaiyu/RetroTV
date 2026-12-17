@@ -2,7 +2,7 @@
 
 > 面向接手开发的人或 AI。读完这份文档即可继续开发新功能、编译、部署到真机。
 > 项目仓库：https://github.com/qqchenkaiyu/RetroTV （GPLv3，公开）
-> 最后更新：2026-12-17，对应版本 `0.5.3-mvp`（versionCode 27）。
+> 最后更新：2026-12-17，对应版本 `0.5.4-mvp`（versionCode 28）。
 
 ---
 
@@ -44,7 +44,13 @@ adb devices                      # 两台都在列表里
   ```bash
   python tools/serve_library.py --dir D:\RetroTV-Library --port 8000 --bind 0.0.0.0
   ```
-- 错图上报：App 长按海报磁贴 →「封面有误？」→「上报错图」，POST `/report_cover`，服务端把 JSON 行追加到 `D:\RetroTV-Library\reports\cover_reports.jsonl`（字段 time/ip/id/title/system/cover/reason/note）。
+- 错图上报：App 长按海报磁贴 → 游戏菜单 →「上报封面有误」，POST `/report_cover`，服务端把 JSON 行追加到 `D:\RetroTV-Library\reports\cover_reports.jsonl`（字段 time/ip/id/title/system/cover/reason/note）。
+- 立即选图（0.5.4 新增）：
+  - `POST /cover_candidates`，请求 `{id,title,system,cover}`，服务端复用 `tools/fetch_covers2.py` 的 `ZH_ALIAS` 中文→盒绘词典和 `tools/_boxlist/*.json` 盒绘文件名清单（**均随仓库入库**），按「最长中文关键词的别名 + 标题英文片段」打分排序（精确 > 包含 > 反向包含；同分优先 USA/World > Europe > Japan），返回最多 **6 张**候选：`{ok, id, candidates:[{name, url}], note}`；`url` 是相对路径 `candidates/<id>/<n>_<hash>.png`。
+  - 候选图经 `gh api` 从 `libretro/libretro-thumbnails` 的 `Named_Boxarts` 下载，PIL 缩到 **200x120 PNG** 缓存到 `D:\RetroTV-Library\candidates\<id>\`（含 `meta.json`），同一 id+title+system 再请求直接秒回缓存。无匹配返回 `candidates: []` + note。
+  - `POST /choose_cover`，请求 `{id,title,system,cover,candidate,name}`：校验 `candidate` 必须在 `candidates/` 下；按 `index.json` 定位该游戏 cover 路径（其次用请求里的 cover URL path，且必须落在 `covers/` 下）；用 `.part` + `os.replace` 覆盖封面文件，并追加一行 `reason: "picked_cover"` 的 `reports/cover_reports.jsonl`（含 `chosen`/`chosen_name`/`target`）。非法 candidate 返回 HTTP 400。
+  - 服务端运行依赖：`gh` 已登录（候选下载走 `gh api`）；`python` 需有 Pillow。
+- 重启服务端：`Stop-Process -Id <旧PID>` 后 `Start-Process python tools\serve_library.py --dir D:\RetroTV-Library --port 8000 --bind 0.0.0.0`；接口自测可参考脚本化 POST 到 `http://127.0.0.1:8000`（候选 → 拉图校验 PNG → choose 校验封面字节与报告行，测完恢复原封面与报告）。
 - 资源库地址（应用内「资源库」页默认值就是它，`LibraryActivity.DEFAULT_REPO_URL`）：
   `http://192.168.1.3:8000/index.json`
 - 验证：`curl -s -o /dev/null -w "%{http_code}\n" http://192.168.1.3:8000/index.json` 返回 200。
@@ -88,7 +94,7 @@ adb -s 192.168.1.16:5555 install -r dist/RetroTV-0.3.6-mvp-armeabi-v7a.apk
 adb -s 192.168.1.16:5555 shell am start -n com.retrotv.gamebox/.MainActivity
 adb -s 192.168.1.16:5555 shell "dumpsys package com.retrotv.gamebox | grep versionName"   # 确认版本
 ```
-- 投影仪当前已装 **`0.5.3-mvp` release 版**（versionCode 27，`adb install -r` 成功）；0.3.7 时已扫描完 1893 个游戏（封面按需实时拉取）。
+- 投影仪当前已装 **`0.5.4-mvp` release 版**（versionCode 28，`adb install -r` 成功）；0.3.7 时已扫描完 1893 个游戏（封面按需实时拉取）。
 - 截屏验证（设备常休眠，先唤醒）：
   ```bash
   adb -s 192.168.1.16:5555 shell input keyevent KEYCODE_WAKEUP
@@ -133,9 +139,12 @@ gh api repos/qqchenkaiyu/RetroTV/git/refs/heads/main -X PATCH -f "sha=$COMMIT" -
 - 推完核对：`gh api repos/qqchenkaiyu/RetroTV/contents/<新文件>` 应能看到新文件。
 - 不要提交 `dist/`、`app/build/`、`jniLibs/`、`tmp_*` 截图等（`dist/`、`app/build/`、`jniLibs/` 已在 .gitignore；临时截图记得删）。
 
-## 8. 当前功能清单（截至 0.3.6-mvp）
+## 8. 当前功能清单（截至 0.5.4-mvp）
 
-- **海报墙**：RecyclerView 5 列网格；分类按钮 全部 / GBA / GBC / FC / SFC / MD / 街机；封面缺失回退彩色系统标签；焦点记忆。
+- **海报墙**：RecyclerView 5 列网格；分类按钮 全部 / 收藏 / GBA / GBC / FC / SFC / MD / 街机；封面缺失回退彩色系统标签；焦点记忆。
+- **收藏（0.5.4 新增）**：磁贴封面左上角 ☆ 星标可直接点击收藏/取消（★ 金色 / ☆ 灰色，`focusable=false` 不抢遥控器焦点）；「收藏」分类过滤 `allGames.filter { it.id in favoriteIds }`，**混合显示各模拟器的收藏游戏**；收藏存独立 SharedPreferences `"favorites"/"ids"`（`data/Favorites.kt`），重新扫描资源库不丢；收藏分类空状态有专属提示文案。
+- **长按游戏菜单（0.5.4）**：长按磁贴弹出「游戏菜单」对话框：游戏标题 + 系统 +「☆ 加入收藏 / ★ 取消收藏」「换一张封面（立即选图）」「上报封面有误」「取消」；遥控器方向键 + OK 可用（触摸长按打开时首项设了 `isFocusableInTouchMode`，单次 OK 即可触发）；关闭后恢复列表焦点。
+- **立即选图（0.5.4 新增）**：游戏菜单 →「换一张封面（立即选图）」→ `RepoClient.fetchCoverCandidates`（裸 Socket POST，60s 超时）→ 3 列候选网格对话框（最多 6 张，后台 `RepoClient.fetchBytes` 拉缩略图，名称两行）→ 选定后 `RepoClient.chooseCover` 提交服务端覆盖封面 → `GameAdapter.invalidateCoverCache` 清本地缓存并删封面文件 → 重新拉新封面刷新磁贴 + Toast「封面已更换」；候选为空/获取失败/更换失败各有 Toast 提示。
 - **首字母搜索（0.3.6 新增）**：标题栏搜索框，输入中文拼音首字母实时过滤，每多一个字母结果更少（实测 1893 个里 `K`→765、`KD`→123、`KDYG`→67）。
   - 输入：遥控器数字键 T9（`2=ABC` … `9=WXYZ`）、实体键盘 A-Z、中文直接输入；自绘对话框，**不弹系统软键盘**。
   - 匹配优先级：连续首字母（`Pinyin.matchesCompact`）→ 首字母子序列（`matchesSubsequence`）→ 中文包含（`matchesChinese`）。
@@ -144,7 +153,7 @@ gh api repos/qqchenkaiyu/RetroTV/git/refs/heads/main -X PATCH -f "sha=$COMMIT" -
   - 代码：`data/Pinyin.kt`、`MainActivity.kt`（`SearchInputView`、`showSearchDialog`、`filterBySearch`、`onSearchChanged` 120ms 防抖）。
   - 系统软键盘（0.5.1 修复）：搜索输入框为原生 `EditText`（Gboard 拒绝自绘 `BaseInputConnection` 的 TextView），弹窗显示后延迟 `showSoftInput` 并加 `IME_FLAG_NO_FULLSCREEN | IME_FLAG_NO_EXTRACT_UI` 防横屏全屏提取；T9 与 BACK 退格逻辑保留。
   - 进入结果（0.5.3 新增）：搜索对话框里有「进入结果列表（N 个）」按钮（文案随命中数更新）；遥控器确定键、软键盘「完成」键、该按钮都能收掉对话框并把焦点落到结果列表第一项（自动滚到顶部），再按 OK 即开始游戏。
-- **错图上报（0.5.2 新增）**：长按海报磁贴弹「封面有误？」深色对话框（`bg_dialog.xml`），确认后 `RepoClient.reportWrongCover` 以裸 Socket POST 到资源库服务 `/report_cover`，服务端落盘 `reports/cover_reports.jsonl`，App Toast 反馈。
+- **错图上报（0.5.2 新增，0.5.4 起入口移到长按游戏菜单）**：`RepoClient.reportWrongCover` 以裸 Socket POST 到资源库服务 `/report_cover`，服务端落盘 `reports/cover_reports.jsonl`，App Toast 反馈。
 - **模拟器**：6 核心自动选择（扩展名映射见 README）；GLSurfaceView 渲染 + AudioTrack 音频；Gambatte 失败自动回退 mGBA。
 - **手柄**：HID 按键/摇杆映射，设置页可重映射（`RemapActivity`、`InputMapper`）；遥控器兜底。
 - **存档**：SRAM 自动保存 `.srm`；3 个即时存档槽位（保存/读取/删除/显示时间）。
@@ -172,10 +181,12 @@ app/src/main/
 │  ├─ data/RepoClient.kt           # index.json 解析、ROM/封面下载（含大小校验）
 │  ├─ data/RepoScanManager.kt      # 后台扫描、线程池、进度广播
 │  ├─ data/Pinyin.kt               # 拼音首字母表、匹配（compact/subsequence/chinese）
-│  └─ ui/GameAdapter.kt            # 海报墙适配器
+│  ├─ data/Favorites.kt            # 收藏 ids（SharedPreferences "favorites"/"ids" StringSet）
+│  └─ ui/GameAdapter.kt            # 海报墙适配器（含星标状态、invalidateCoverCache）
 ├─ assets/pinyin_initials.txt      # 拼音词表（3768 行，入库）
 └─ res/                            # 布局、主题、drawable（bg_search.xml 等）
 tools/                             # fetch_cores / fetch_covers / fetch_covers2 / rename_covers / gen_title_covers / gen_pinyin_initials / import_chinese_packs / gen_assets / build_testrom / serve_library
+  └─ _boxlist/*.json               # 各平台 libretro 盒绘文件名清单（服务端候选匹配依赖，已入库）
 ```
 - 应用日志：`Log.i/w("RetroTV", ...)`、核心日志 tag `RetroCore`；`adb -s <设备> logcat -d -t 300 | grep -iE "RetroTV|RetroCore|AndroidRuntime"`。
 - 配置键（`EmulatorSettings`）：`fastForward`、`speed`、`showFps`、`scan_threads`。
@@ -188,9 +199,17 @@ tools/                             # fetch_cores / fetch_covers / fetch_covers2 
 3. **封面**：1666 张是脚本生成的中文标题封面（非真实盒绘），未匹配清单在 `D:\RetroTV-Library\covers_unmatched.txt`，可重跑 `tools/fetch_covers.py --retry` 或换源。
 4. **街机**：FBNeo 需要对应 romset 和 `neogeo.zip` BIOS（放应用 `files/system`），资源库里目前没有街机游戏。
 5. **MD 的 `.bin/.cue`**：Sega CD 类格式在导入时被跳过（记录在 `D:\RetroTV-Library\skipped.txt`）。
-6. 本机静态服务器（端口 8000）是前台 `python -m http.server`，关掉终端就停；电视/投影扫描前先确认它活着。
-7. 投影仪已装 **`0.5.3-mvp`**（versionCode 27，含搜索软键盘修复、进入结果列表与错图上报）。电视上次在线时装的是 `0.3.5-mvp`，后续版本尚未推送到电视，电视在线后按 §5 流程推送（只传不装）。
+6. 本机资源服务器（端口 8000）现由 `tools/serve_library.py` 常驻（不再是 `python -m http.server`），日志在 `tools/serve_library.out.log` / `.err.log`；电脑重启或脚本停了就 404/拒绝连接，电视/投影扫描前先确认它活着。
+7. 投影仪已装 **`0.5.4-mvp`**（versionCode 28，含收藏分类、长按游戏菜单、立即选图与错图上报）。电视上次在线时装的是 `0.3.5-mvp`，后续版本尚未推送到电视，电视在线后按 §5 流程推送（只传不装）。
 8. 本机用 Qoder/沙箱终端跑 gradle 时，CMake/ninja 子进程会因沙箱写限制假报 `C++ build system [build] failed`；需以完整权限 + `--no-daemon` 执行（手动跑 ninja 会显示 no work to do，具迷惑性）。
+9. **Android 模拟器验证环境（AVD Medium_Phone_API_35，android-35 google_apis_playstore x86_64）**：
+   - 默认 2G RAM + `-gpu swiftshader_indirect`（纯软件渲染 1080x2400@420）+ Play 商店后台，会导致内存吃满/swap 抖动/load 20+，安装和操作极慢甚至 ANR。
+   - 调优：`%USERPROFILE%\.android\avd\Medium_Phone.avd\config.ini` 改 `hw.ramSize=4096`、`hw.cpu.ncore=4`、`hw.keyboard=yes`；启动命令 `emulator.exe -avd Medium_Phone_API_35 -no-snapshot -gpu angle_indirect -no-audio -no-boot-anim -no-window -memory 4096 -cores 4`（宿主 Ryzen 7 5800X / 64G 内存 / RX 6700 XT，WHPX 可用）；启动后 `settings put global window_animation_scale 0`（以及 transition/animator 两项）并 `pm disable-user --user 0 com.android.vending`。调优后冷启动 MainActivity 从 +18s 降到 1~1.5s。
+   - 安装用 `adb install --no-streaming -r <x86_64 apk>`（streamed install 曾卡数分钟）。
+   - Windows PowerShell 下 `adb exec-out screencap -p > x.png` 会把二进制写成 UTF-16 损坏 PNG，改用 `adb shell screencap -p /sdcard/x.png; adb pull /sdcard/x.png x.png`。
+   - UI 断言用 `adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml`，PowerShell 里 `python -X utf8` 解析中文（注意 PowerShell 管道给 python 的 stdin 会按 GBK 编码导致中文乱码，临时脚本要用 UTF-8 文件；PowerShell 的 `-like '?? *'` 会匹配空格开头的已修改行，清理 untracked 文件不要用它筛 git status）。
+   - 模拟器可当第二台验证设备，但真机（坚果投影 1920x1080@320dpi Android 9，冷启动约 1.3s，已授权 adb）更流畅；纯逻辑/接口用主机直连 `127.0.0.1:8000` 做 HTTP 单测最快。
+10. **焦点坑（0.5.4 已修）**：`rv.findFocus()` 可能返回 `RecyclerView` 自身，此时 `getChildViewHolder` 抛 `IllegalArgumentException: View ... is not a direct child of ...RecyclerView`；`currentFocusedPosition()` 已改为沿 parent 找到 `rv` 的直接子项再取 ViewHolder，`restoreListFocus(position<0)` 直接返回。触摸长按打开对话框后系统处于 touch mode，首项需 `isFocusableInTouchMode = true` 才能在 onShow 里成功拿焦点，否则第一次按 OK 只落焦不触发点击。
 
 ## 11. 常用排查速查
 
