@@ -48,6 +48,8 @@ class MainActivity : AppCompatActivity() {
     private var chineseQuery = ""
     private val searchHandler = Handler(Looper.getMainLooper())
     private var searchRunnable: Runnable? = null
+    /** 搜索对话框里的「进入结果列表」按钮，文案跟随命中的结果数量更新。 */
+    private var searchConfirmButton: Button? = null
 
     private val allGames = mutableListOf<Game>()
     private val games = mutableListOf<Game>()
@@ -184,6 +186,7 @@ class MainActivity : AppCompatActivity() {
             if (searchQuery.isEmpty()) "$catName ${games.size} / ${allGames.size} 个游戏$suffix"
             else "搜索「$searchQuery」命中 ${games.size} 个 · $catName 共 ${byCategory.size} 个$suffix"
         renderSearchBox()
+        searchConfirmButton?.text = searchConfirmLabel()
         updateGamepadStatus()
         if (focus) {
             if (games.isNotEmpty()) {
@@ -232,6 +235,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 搜索确认按钮文案：让用户看到当前命中了多少个结果。 */
+    private fun searchConfirmLabel(): String =
+        if (games.isEmpty()) "无匹配结果，请修改关键词" else "进入结果列表（${games.size} 个）"
+
     /** 输入变化时刷新列表（防抖 120ms，避免连打字母时每个键都重排一次网格）。 */
     private fun onSearchChanged(query: String) {
         searchQuery = query.uppercase()
@@ -262,7 +269,7 @@ class MainActivity : AppCompatActivity() {
      * 的自定义编辑器弹键盘（ImeTracker: onFailed at PHASE_IME_ON_SHOW_SOFT_INPUT_TRUE），
      * 改用 EditText 走原生输入连接才能正常弹出并支持中文组词上屏。
      */
-    private inner class SearchInputView : android.widget.EditText(this@MainActivity) {
+    private inner class SearchInputView(private val onConfirm: () -> Unit) : android.widget.EditText(this@MainActivity) {
         private var syncing = false
 
         init {
@@ -276,7 +283,8 @@ class MainActivity : AppCompatActivity() {
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             // 横屏下不关掉全屏候选页，Gboard 会把整个屏幕接管成全屏输入页（隐藏对话框）。
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+            // 保留 IME_ACTION_DONE，让软键盘右下角出现「完成」键，按它可直接进入结果列表。
+            imeOptions = EditorInfo.IME_ACTION_DONE or
                 EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             isFocusable = true
             isFocusableInTouchMode = true
@@ -298,6 +306,16 @@ class MainActivity : AppCompatActivity() {
                     onSearchChanged(searchQuery)
                 }
             })
+            // 软键盘上的「完成 / 搜索」键：直接进入结果列表。
+            setOnEditorActionListener { _, actionId, event ->
+                if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO ||
+                    actionId == EditorInfo.IME_ACTION_SEARCH ||
+                    (event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+                ) {
+                    onConfirm()
+                    true
+                } else false
+            }
         }
 
         /** 用代码改写框内文字（不经 TextWatcher 回灌，避免冲掉输入法组词状态）。 */
@@ -352,6 +370,12 @@ class MainActivity : AppCompatActivity() {
             }
             when (keyCode) {
                 KeyEvent.KEYCODE_SPACE -> return true
+                // 遥控器确定键：把对话框收掉、焦点交给结果列表（再按一次 OK 才开始游戏）。
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BUTTON_A -> {
+                    if ((event?.repeatCount ?: 0) == 0) onConfirm()
+                    return true
+                }
                 // 电视遥控器没有独立退格键，这里接管 BACK（对话框里 BACK 先退格，
                 // 再按一次才关闭），符合"打错字母改一下"的直觉。
                 // DEL/软键盘退格交给 EditText 原生处理，TextWatcher 会同步搜索词。
@@ -394,13 +418,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSearchDialog() {
-        val input = SearchInputView()
+        var dialogRef: android.app.AlertDialog? = null
+
+        // 输入完成后的统一出口：结算防抖过滤 → 无结果提示，有结果则关闭对话框并聚焦第一项。
+        val confirmSearch = {
+            val d = dialogRef
+            if (d != null && d.isShowing) {
+                searchRunnable?.let {
+                    searchHandler.removeCallbacks(it)
+                    searchRunnable = null
+                    applyCategory(focus = false)
+                }
+                if (games.isEmpty()) {
+                    Toast.makeText(this, "没有匹配的游戏，改一下首字母试试", Toast.LENGTH_SHORT).show()
+                } else {
+                    d.dismiss()
+                    Toast.makeText(this, "共 ${games.size} 个结果：方向键选择，按 OK 开始游戏", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        val input = SearchInputView { confirmSearch() }
         input.setQuery(searchQuery)
+
+        val confirmBtn = Button(this).apply {
+            id = View.generateViewId()
+            text = searchConfirmLabel()
+            textSize = 20f
+            setTextColor(0xFFFFFFFF.toInt())
+            setBackgroundResource(R.drawable.selector_button)
+            isFocusable = true
+            setOnClickListener { confirmSearch() }
+        }
+        searchConfirmButton = confirmBtn
 
         val tip = TextView(this).apply {
             text = "弹出系统键盘输入拼音首字母或中文（如 KD = 口袋妖怪），每多打一个字母结果更少\n" +
                 "遥控器没键盘时：数字键 2=ABC 3=DEF 4=GHI 5=JKL 6=MNO 7=PQRS 8=TUV 9=WXYZ\n" +
-                "返回键 退格 · 长按返回 清空 · 外接键盘可直接打字母"
+                "确定键 进入结果列表 · 返回键 退格 · 长按返回 清空；进列表后方向键选游戏、按 OK 开始"
             textSize = 14f
             setTextColor(0xFF9FB0D0.toInt())
             setPadding(40, 8, 40, 0)
@@ -419,22 +474,32 @@ class MainActivity : AppCompatActivity() {
             })
             addView(input)
             addView(tip)
+            addView(confirmBtn, android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 24 })
         }
 
         val dialog = android.app.AlertDialog.Builder(this, R.style.DarkDialog)
             .setView(wrap)
             .setOnDismissListener {
-                // 关闭对话框时把焦点还给列表（有结果）或搜索框
+                // 关闭对话框时把焦点还给列表（先滚到顶部，保证第一项已布局、能拿到焦点）或搜索框
+                searchConfirmButton = null
                 if (games.isNotEmpty()) {
+                    rv.scrollToPosition(0)
                     rv.post { rv.layoutManager?.findViewByPosition(0)?.requestFocus() }
                 } else {
                     searchBox.requestFocus()
                 }
             }
             .create()
+        dialogRef = dialog
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.setOnShowListener {
             input.requestFocus()
+            // D-pad 向下能走到「进入结果列表」按钮，向上回到输入框。
+            input.nextFocusDownId = confirmBtn.id
+            confirmBtn.nextFocusUpId = input.id
             // 调起系统键盘：遥控器上没有字母/数字键，靠软键盘输入。
             // 设备没安装任何输入法时弹不出来，下方 T9 逻辑仍可用作兜底。
             // 注意：onShow 回调时对话框窗口还没拿到焦点，InputMethodManager 会把

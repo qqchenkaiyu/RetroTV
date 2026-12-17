@@ -2,7 +2,7 @@
 
 > 面向接手开发的人或 AI。读完这份文档即可继续开发新功能、编译、部署到真机。
 > 项目仓库：https://github.com/qqchenkaiyu/RetroTV （GPLv3，公开）
-> 最后更新：2026-12-17，对应版本 `0.5.2-mvp`（versionCode 26）。
+> 最后更新：2026-12-17，对应版本 `0.5.3-mvp`（versionCode 27）。
 
 ---
 
@@ -88,7 +88,7 @@ adb -s 192.168.1.16:5555 install -r dist/RetroTV-0.3.6-mvp-armeabi-v7a.apk
 adb -s 192.168.1.16:5555 shell am start -n com.retrotv.gamebox/.MainActivity
 adb -s 192.168.1.16:5555 shell "dumpsys package com.retrotv.gamebox | grep versionName"   # 确认版本
 ```
-- 投影仪当前已装 **`0.5.2-mvp` release 版**（versionCode 26，`adb install -r` 成功）；0.3.7 时已扫描完 1893 个游戏（封面按需实时拉取）。
+- 投影仪当前已装 **`0.5.3-mvp` release 版**（versionCode 27，`adb install -r` 成功）；0.3.7 时已扫描完 1893 个游戏（封面按需实时拉取）。
 - 截屏验证（设备常休眠，先唤醒）：
   ```bash
   adb -s 192.168.1.16:5555 shell input keyevent KEYCODE_WAKEUP
@@ -143,6 +143,7 @@ gh api repos/qqchenkaiyu/RetroTV/git/refs/heads/main -X PATCH -f "sha=$COMMIT" -
   - 注意：GBC 标题形如 `K 口袋妖怪-银[...]`（开头是排序用的单字母前缀），`Pinyin.stripTitle()` 会去掉它再算首字母。
   - 代码：`data/Pinyin.kt`、`MainActivity.kt`（`SearchInputView`、`showSearchDialog`、`filterBySearch`、`onSearchChanged` 120ms 防抖）。
   - 系统软键盘（0.5.1 修复）：搜索输入框为原生 `EditText`（Gboard 拒绝自绘 `BaseInputConnection` 的 TextView），弹窗显示后延迟 `showSoftInput` 并加 `IME_FLAG_NO_FULLSCREEN | IME_FLAG_NO_EXTRACT_UI` 防横屏全屏提取；T9 与 BACK 退格逻辑保留。
+  - 进入结果（0.5.3 新增）：搜索对话框里有「进入结果列表（N 个）」按钮（文案随命中数更新）；遥控器确定键、软键盘「完成」键、该按钮都能收掉对话框并把焦点落到结果列表第一项（自动滚到顶部），再按 OK 即开始游戏。
 - **错图上报（0.5.2 新增）**：长按海报磁贴弹「封面有误？」深色对话框（`bg_dialog.xml`），确认后 `RepoClient.reportWrongCover` 以裸 Socket POST 到资源库服务 `/report_cover`，服务端落盘 `reports/cover_reports.jsonl`，App Toast 反馈。
 - **模拟器**：6 核心自动选择（扩展名映射见 README）；GLSurfaceView 渲染 + AudioTrack 音频；Gambatte 失败自动回退 mGBA。
 - **手柄**：HID 按键/摇杆映射，设置页可重映射（`RemapActivity`、`InputMapper`）；遥控器兜底。
@@ -182,13 +183,13 @@ tools/                             # fetch_cores / fetch_covers / fetch_covers2 
 
 ## 10. 已知问题 / 待办
 
-1. **搜索对话框焦点**：投影仪上用 `adb input tap` 点标题栏搜索框后，焦点偶尔落到列表第一项或「资源库」按钮上（D-pad 导航时正常）。如果用户反馈「点搜索框没反应」，可考虑给 `searchBox` 加 `nextFocus*` 或让 `MainActivity` 收到某个遥控器键时直接打开搜索。弹窗打开后会自动弹出系统软键盘（0.5.1 起）。
+1. **搜索对话框焦点**：投影仪上用 `adb input tap` 点标题栏搜索框后，焦点偶尔落到列表第一项或「资源库」按钮上（D-pad 导航时正常）。如果用户反馈「点搜索框没反应」，可考虑给 `searchBox` 加 `nextFocus*` 或让 `MainActivity` 收到某个遥控器键时直接打开搜索。弹窗打开后会自动弹出系统软键盘（0.5.1 起）；输入后按确定键、软键盘「完成」键或「进入结果列表」按钮即可进入结果（0.5.3 起）。
 2. **搜索输入用 T9 数字键**：多个字母共用一个数字键（2=ABC），目前是「按一下出第一个字母」，同键多字母只能靠实体键盘/外接输入法；如需「连按切换字母」可增强 `SearchInputView.onKeyDown`。
 3. **封面**：1666 张是脚本生成的中文标题封面（非真实盒绘），未匹配清单在 `D:\RetroTV-Library\covers_unmatched.txt`，可重跑 `tools/fetch_covers.py --retry` 或换源。
 4. **街机**：FBNeo 需要对应 romset 和 `neogeo.zip` BIOS（放应用 `files/system`），资源库里目前没有街机游戏。
 5. **MD 的 `.bin/.cue`**：Sega CD 类格式在导入时被跳过（记录在 `D:\RetroTV-Library\skipped.txt`）。
 6. 本机静态服务器（端口 8000）是前台 `python -m http.server`，关掉终端就停；电视/投影扫描前先确认它活着。
-7. 投影仪已装 **`0.5.2-mvp`**（versionCode 26，含搜索软键盘修复与错图上报）。电视上次在线时装的是 `0.3.5-mvp`，后续版本尚未推送到电视，电视在线后按 §5 流程推送（只传不装）。
+7. 投影仪已装 **`0.5.3-mvp`**（versionCode 27，含搜索软键盘修复、进入结果列表与错图上报）。电视上次在线时装的是 `0.3.5-mvp`，后续版本尚未推送到电视，电视在线后按 §5 流程推送（只传不装）。
 8. 本机用 Qoder/沙箱终端跑 gradle 时，CMake/ninja 子进程会因沙箱写限制假报 `C++ build system [build] failed`；需以完整权限 + `--no-daemon` 执行（手动跑 ninja 会显示 no work to do，具迷惑性）。
 
 ## 11. 常用排查速查
